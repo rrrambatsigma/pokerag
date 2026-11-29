@@ -306,6 +306,9 @@ def create_app(
             createdAt=int(time.time() * 1000),
             citations=citations,
             toolCalls=list(answer.tool_trace),
+            authorization=answer.authorization_summary,
+            temporal=answer.temporal,
+            verification=answer.verification,
             settings=request.settings,
             pending=False,
         )

@@ -3,6 +3,9 @@
 **Status:** diterima
 **Tanggal:** 2026-11-29
 
+> **Catatan:** temporal checking dan verifikasi berlapis dilanjutkan di
+> ADR-0024.
+
 ## Konteks
 
 B6 menuntut agent dengan structured tool calling, authorization, temporal

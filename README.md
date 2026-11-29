@@ -38,7 +38,7 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (218 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (236 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
 database, cache terikat identitas embedder, gate pemotongan chunk, uji
 retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, filter
@@ -313,7 +313,7 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 | B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit; diuji pada 14 query dev (ADR-0022) |
 | B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
 | B5 | hybrid, fixed | adapter LoRA/QLoRA dari data fakta (ADR-0020), dilatih per seed |
-| B6 | hybrid, fixed | agent tool read-only `document_version` + `generation_check`, authorization, trace (ADR-0023) |
+| B6 | hybrid, fixed | agent tool read-only + authorization + temporal check + verified answer (ADR-0023/0024) |
 
 ```python
 from pokerag.llm.config import load_ladder
@@ -372,8 +372,12 @@ memperbaiki keduanya dengan satu repair. Rinciannya di ADR-0018.
 
 B6 menambahkan dua tool read-only, `document_version` dan `generation_check`.
 Tool hanya bisa dipanggil dari allowlist, argumennya divalidasi, dan loop
-dibatasi dua panggilan per query. Trace tool masuk ke `predictions.jsonl` dan
-manifest.
+dibatasi dua panggilan per query. Jawaban final diverifikasi oleh verifier LLM
+dan checker temporal deterministik: klaim revisi/tanggal/generasi yang
+bertentangan dengan tool result memicu repair atau abstain. Jawaban untuk
+pertanyaan revisi/snapshot/generasi dirender dari tool result yang sukses,
+bukan diparafrase ulang oleh model. Trace tool, authorization, temporal, dan
+verification masuk ke `predictions.jsonl`, manifest, dan response API.
 
 ```bash
 pokerag-generate --variant B6 --queries data/benchmark/tools/dev_tools.jsonl

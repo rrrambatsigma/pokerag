@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from pokerag.llm.base import Answer, Completion
 from pokerag.llm.qwen import parse_answer
+from pokerag.llm.temporal import (
+    TemporalCheck,
+    claimed_generation_from_question,
+    required_tool_for_question,
+)
+from pokerag.llm.tool_answer import synthesize_tool_answer
 from pokerag.llm.tool_parser import (
     TOOL_BUDGET_EXHAUSTED,
     ToolParseError,
@@ -33,10 +40,11 @@ class AgentBase(Protocol):
     ) -> Completion: ...
 
 
-def _trace(call: ToolCall, result: ToolResult) -> dict:
+def _trace(call: ToolCall, result: ToolResult, trigger: str = "model") -> dict:
     return {
         "tool": call.name,
         "arguments": dict(call.arguments),
+        "trigger": trigger,
         "authorized": result.authorized,
         "ok": result.ok,
         "error": result.error,
@@ -62,12 +70,16 @@ class AgenticGenerator:
         registry: ToolRegistry,
         *,
         max_calls: int = 2,
+        temporal_checker: Callable[[str, Sequence[dict]], TemporalCheck] | None = None,
+        auto_temporal_repair: bool = True,
     ) -> None:
         if max_calls < 1:
             raise ValueError("max_calls harus >= 1")
         self._base = base
         self._registry = registry
         self._max_calls = max_calls
+        self._temporal_checker = temporal_checker
+        self._auto_temporal_repair = auto_temporal_repair
 
     @property
     def system_text(self) -> str:
@@ -86,6 +98,8 @@ class AgenticGenerator:
         prompt_tokens = 0
         completion_tokens = 0
         calls = 0
+        seen_calls: set[str] = set()
+        budget_exhausted = False
 
         while True:
             completion = self._base.complete(messages)
@@ -99,15 +113,91 @@ class AgenticGenerator:
 
             if call is None:
                 answer = parse_answer(completion.text, evidence)
+                if (
+                    self._auto_temporal_repair
+                    and self._temporal_checker is not None
+                    and evidence
+                    and len(traces) < self._max_calls
+                ):
+                    check = self._temporal_checker(answer.text, traces)
+                    required = required_tool_for_question(question)
+                    needs_tool = check.status == "unverified" or (
+                        check.status == "not_applicable"
+                        and required is not None
+                        and not traces
+                    )
+                    if needs_tool:
+                        kinds = {claim.kind for claim in check.claims}
+                        tool_name = None
+                        if kinds.intersection({"revid", "date", "snapshot"}):
+                            tool_name = "document_version"
+                        elif "generation" in kinds:
+                            tool_name = "generation_check"
+                        if tool_name is None:
+                            tool_name = required
+                        if tool_name is not None and tool_name in self._registry.names:
+                            arguments = {"doc_id": evidence[0].doc_id}
+                            if tool_name == "generation_check":
+                                claimed = claimed_generation_from_question(question)
+                                if claimed is not None:
+                                    arguments["claimed_generation"] = claimed
+                            trigger = (
+                                "temporal_repair"
+                                if check.status == "unverified"
+                                else "intent_repair"
+                            )
+                            result = self._registry.execute(tool_name, arguments)
+                            calls += 1
+                            traces.append(
+                                _trace(
+                                    ToolCall(name=tool_name, arguments=arguments),
+                                    result,
+                                    trigger=trigger,
+                                )
+                            )
+                            doc_id = (result.data or {}).get("doc_id")
+                            if isinstance(doc_id, str):
+                                cited_docs.append(doc_id)
+                            messages.append(
+                                {"role": "assistant", "content": completion.text}
+                            )
+                            messages.append(
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        render_tool_result(result)
+                                        + "\n\nThe answer made a temporal claim without "
+                                        "tool support. Re-answer with this tool result."
+                                    ),
+                                }
+                            )
+                            continue
+
+                required = required_tool_for_question(question)
+                if required is not None and any(
+                    entry.get("tool") == required and entry.get("ok")
+                    for entry in traces
+                ):
+                    synthetic = synthesize_tool_answer(question, traces, evidence)
+                    if synthetic is not None:
+                        answer = Answer(
+                            text=synthetic,
+                            cited_chunk_ids=(
+                                (evidence[0].chunk_id,) if evidence else ()
+                            ),
+                            abstained=False,
+                        )
                 return self._final(
                     answer,
                     traces,
                     cited_docs,
                     prompt_tokens,
                     completion_tokens,
+                    budget_exhausted=budget_exhausted,
                 )
 
             if calls >= self._max_calls:
+                budget_exhausted = True
                 messages.append({"role": "assistant", "content": completion.text})
                 messages.append({"role": "user", "content": TOOL_BUDGET_EXHAUSTED})
                 final = self._base.complete(messages)
@@ -126,6 +216,7 @@ class AgenticGenerator:
                         raw=final.text,
                         tool_trace=tuple(traces),
                         tool_citations=tuple(dict.fromkeys(cited_docs)),
+                        authorization_summary=self._summary(traces, True),
                     )
                 answer = parse_answer(final.text, evidence)
                 return self._final(
@@ -134,10 +225,22 @@ class AgenticGenerator:
                     cited_docs,
                     prompt_tokens,
                     completion_tokens,
+                    budget_exhausted=True,
                 )
 
+            signature = json.dumps([call.name, call.arguments], sort_keys=True)
+            if signature in seen_calls:
+                result = ToolResult(
+                    tool=call.name,
+                    ok=False,
+                    authorized=False,
+                    error="duplicate_call",
+                    message="tool yang sama dengan argumen yang sama sudah dipanggil",
+                )
+            else:
+                seen_calls.add(signature)
+                result = self._registry.execute(call.name, call.arguments)
             calls += 1
-            result = self._registry.execute(call.name, call.arguments)
             traces.append(_trace(call, result))
             doc_id = (result.data or {}).get("doc_id")
             if isinstance(doc_id, str):
@@ -146,12 +249,32 @@ class AgenticGenerator:
             messages.append({"role": "user", "content": render_tool_result(result)})
 
     @staticmethod
+    def _summary(traces: list[dict], budget_exhausted: bool) -> dict:
+        return {
+            "calls": len(traces),
+            "allowed": sum(
+                1 for trace in traces if trace["authorized"] and trace["ok"]
+            ),
+            "denied": sum(1 for trace in traces if not trace["authorized"]),
+            "failed": sum(
+                1 for trace in traces if trace["authorized"] and not trace["ok"]
+            ),
+            "duplicate": sum(
+                1 for trace in traces if trace.get("error") == "duplicate_call"
+            ),
+            "budget_exhausted": budget_exhausted,
+        }
+
+    @classmethod
     def _final(
+        cls,
         answer: Answer,
         traces: list[dict],
         cited_docs: list[str],
         prompt_tokens: int,
         completion_tokens: int,
+        *,
+        budget_exhausted: bool = False,
     ) -> Answer:
         return Answer(
             text=answer.text,
@@ -162,4 +285,5 @@ class AgenticGenerator:
             raw=answer.raw,
             tool_trace=tuple(traces),
             tool_citations=tuple(dict.fromkeys(cited_docs)),
+            authorization_summary=cls._summary(traces, budget_exhausted),
         )

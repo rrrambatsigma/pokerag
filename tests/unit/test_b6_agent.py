@@ -8,8 +8,9 @@ import pytest
 
 from pokerag.llm.agent import ABSTAIN_TEXT, AgenticGenerator
 from pokerag.llm.base import Answer, Completion
+from pokerag.llm.temporal import check_temporal
 from pokerag.llm.tool_parser import ToolParseError, parse_tool_call
-from pokerag.llm.verify import VerifyingGenerator
+from pokerag.llm.verify import Verdict, VerifyingGenerator
 from pokerag.retrieval.types import Hit
 from pokerag.tools.catalog import DocumentCatalog
 from pokerag.tools.registry import build_registry
@@ -81,11 +82,21 @@ def answer(text: str = "Charizard is Fire/Flying [1].") -> str:
     return json.dumps({"answer": text, "citations": [1], "abstain": False})
 
 
-def agent(responses: list[str], *, max_calls: int = 2) -> AgenticGenerator:
+def agent(
+    responses: list[str],
+    *,
+    max_calls: int = 2,
+    temporal_checker=None,
+) -> AgenticGenerator:
     registry = build_registry(
         catalog(), ["document_version", "generation_check"]
     )
-    return AgenticGenerator(FakeBase(responses), registry, max_calls=max_calls)
+    return AgenticGenerator(
+        FakeBase(responses),
+        registry,
+        max_calls=max_calls,
+        temporal_checker=temporal_checker,
+    )
 
 
 def test_agent_executes_a_tool_then_answers() -> None:
@@ -98,7 +109,8 @@ def test_agent_executes_a_tool_then_answers() -> None:
 
     result = generator.generate("What revision is Charizard?", evidence())
 
-    assert result.text == "The page is at revision 1001 [1]."
+    assert "revision 1001" in result.text
+    assert "2026-11-01" in result.text
     assert len(result.tool_trace) == 1
     assert result.tool_trace[0]["tool"] == "document_version"
     assert result.tool_trace[0]["ok"] is True
@@ -255,3 +267,192 @@ def test_repair_keeps_the_original_tool_trace() -> None:
     assert result.repairs == 1
     assert result.tool_trace[0]["tool"] == "generation_check"
     assert result.tool_citations == ("bulba:0002080",)
+
+
+class AlwaysSupported:
+    def verify(self, question, answer, evidence):
+        return Verdict(supported=True, reason="ok")
+
+
+def version_trace() -> list[dict]:
+    return [
+        {
+            "tool": "document_version",
+            "ok": True,
+            "authorized": True,
+            "data": {
+                "doc_id": "bulba:0002363",
+                "revid": 4651666,
+                "rev_timestamp": "2026-10-23T01:25:46Z",
+            },
+        }
+    ]
+
+
+def test_agent_auto_calls_a_tool_when_a_temporal_claim_is_unverified() -> None:
+    generator = agent(
+        [
+            json.dumps(
+                {
+                    "answer": "The page was last revised on November 19, 2015.",
+                    "citations": [1],
+                    "abstain": False,
+                }
+            ),
+            answer("The page is at revision 1001, dated 2026-11-01."),
+        ],
+        temporal_checker=check_temporal,
+    )
+
+    result = generator.generate("When was Charizard revised?", evidence())
+
+    assert result.tool_trace[0]["tool"] == "document_version"
+    assert result.tool_trace[0]["trigger"] == "temporal_repair"
+    assert result.authorization_summary["calls"] == 1
+    assert "revision 1001" in result.text
+    assert "2026-11-01" in result.text
+
+
+def test_agent_auto_calls_generation_check_from_question_intent() -> None:
+    generator = agent(
+        [
+            json.dumps(
+                {
+                    "answer": "Every generation.",
+                    "citations": [1],
+                    "abstain": False,
+                }
+            ),
+            answer("Charizard is Generation I."),
+        ],
+        temporal_checker=check_temporal,
+    )
+
+    result = generator.generate("Which generation is Charizard from?", evidence())
+
+    assert result.tool_trace[0]["tool"] == "generation_check"
+    assert result.tool_trace[0]["trigger"] == "intent_repair"
+    assert result.authorization_summary["calls"] == 1
+
+
+def test_agent_records_authorization_summary() -> None:
+    generator = agent(
+        [
+            tool_call("document_version", doc_id="bulba:0002363"),
+            answer(),
+        ]
+    )
+
+    result = generator.generate("What revision is Charizard?", evidence())
+
+    assert result.authorization_summary == {
+        "calls": 1,
+        "allowed": 1,
+        "denied": 0,
+        "failed": 0,
+        "duplicate": 0,
+        "budget_exhausted": False,
+    }
+
+
+def test_agent_rejects_a_duplicate_tool_call() -> None:
+    generator = agent(
+        [
+            tool_call("document_version", doc_id="bulba:0002363"),
+            tool_call("document_version", doc_id="bulba:0002363"),
+            answer(),
+        ]
+    )
+
+    result = generator.generate("What revision is Charizard?", evidence())
+
+    assert result.tool_trace[1]["error"] == "duplicate_call"
+    assert result.tool_trace[1]["authorized"] is False
+    assert result.authorization_summary["duplicate"] == 1
+    assert result.authorization_summary["denied"] == 1
+
+
+def test_temporal_mismatch_forces_a_repair_then_passes() -> None:
+    class Base:
+        system_text = "system"
+
+        def generate(self, question, evidence):
+            return Answer(
+                text="The page is at revision 999999.",
+                tool_trace=tuple(version_trace()),
+            )
+
+        def complete(self, messages, max_new_tokens=None):
+            return Completion(
+                text='{"answer": "The page is at revision 4651666.", "citations": [], "abstain": false}'
+            )
+
+    generator = VerifyingGenerator(
+        Base(),
+        AlwaysSupported(),
+        system_prompt="system",
+        repair_template="repair",
+        temporal_checker=check_temporal,
+    )
+
+    result = generator.generate("What revision is Charizard?", evidence())
+
+    assert result.verified is True
+    assert result.repairs == 1
+    assert result.temporal["status"] == "match"
+
+
+def test_temporal_mismatch_after_repair_abstains() -> None:
+    class Base:
+        system_text = "system"
+
+        def generate(self, question, evidence):
+            return Answer(
+                text="The page is at revision 999999.",
+                tool_trace=tuple(version_trace()),
+            )
+
+        def complete(self, messages, max_new_tokens=None):
+            return Completion(
+                text='{"answer": "The page is at revision 999998.", "citations": [], "abstain": false}'
+            )
+
+    generator = VerifyingGenerator(
+        Base(),
+        AlwaysSupported(),
+        system_prompt="system",
+        repair_template="repair",
+        temporal_checker=check_temporal,
+    )
+
+    result = generator.generate("What revision is Charizard?", evidence())
+
+    assert result.verified is False
+    assert result.abstained is True
+    assert result.temporal["status"] == "mismatch"
+
+
+def test_unverified_temporal_claim_abstains_without_a_matching_tool() -> None:
+    class Base:
+        system_text = "system"
+
+        def generate(self, question, evidence):
+            return Answer(text="Treecko is Generation III.")
+
+        def complete(self, messages, max_new_tokens=None):
+            return Completion(
+                text='{"answer": "Treecko is Generation III.", "citations": [], "abstain": false}'
+            )
+
+    generator = VerifyingGenerator(
+        Base(),
+        AlwaysSupported(),
+        system_prompt="system",
+        repair_template="repair",
+        temporal_checker=check_temporal,
+    )
+
+    result = generator.generate("Which generation is Treecko?", evidence())
+
+    assert result.verified is False
+    assert result.temporal["status"] == "unverified"

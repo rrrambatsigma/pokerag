@@ -206,6 +206,9 @@ class TooledGenerator:
                 },
             ),
             tool_citations=("d1",),
+            authorization_summary={"calls": 1, "allowed": 1, "denied": 0},
+            temporal={"status": "match", "claims": []},
+            verification={"supported": True, "tool_consistent": True},
         )
 
 
@@ -221,6 +224,9 @@ def test_chat_returns_tool_trace() -> None:
     message = response.json()["message"]
     assert message["toolCalls"][0]["tool"] == "document_version"
     assert message["toolCalls"][0]["data"]["revid"] == 1001
+    assert message["authorization"]["allowed"] == 1
+    assert message["temporal"]["status"] == "match"
+    assert message["verification"]["supported"] is True
 
 
 def test_search_passes_metadata_filter() -> None:

@@ -9,13 +9,19 @@ abstains instead of shipping an unsupported answer.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from pokerag.llm.base import Answer, Completion
 from pokerag.llm.prompts import render_evidence
 from pokerag.llm.qwen import QwenGenerator, _extract_payload, parse_answer
+from pokerag.llm.temporal import (
+    TemporalCheck,
+    VerificationReport,
+    check_temporal,
+    tool_consistency,
+)
 from pokerag.llm.tool_parser import render_tool_trace
 from pokerag.retrieval.types import Hit
 
@@ -105,12 +111,14 @@ class VerifyingGenerator:
         system_prompt: str,
         repair_template: str,
         max_repairs: int = 1,
+        temporal_checker: Callable[[str, Sequence[dict]], TemporalCheck] | None = None,
     ) -> None:
         self._base = base
         self._verifier = verifier
         self._system = system_prompt
         self._repair = repair_template
         self._max_repairs = max_repairs
+        self._temporal_checker = temporal_checker
 
     def verify(self, question: str, answer: Answer, evidence: Sequence[Hit]) -> Verdict:
         return self._verifier.verify(question, answer, evidence)
@@ -119,20 +127,54 @@ class VerifyingGenerator:
         answer = self._base.generate(question, evidence)
         tool_trace = answer.tool_trace
         tool_citations = answer.tool_citations
+        authorization_summary = answer.authorization_summary
         prompt_tokens = answer.prompt_tokens or 0
         completion_tokens = answer.completion_tokens or 0
-
-        verdict = self._verifier.verify(question, answer, evidence)
-        prompt_tokens += verdict.prompt_tokens or 0
-        completion_tokens += verdict.completion_tokens or 0
-
         repairs = 0
-        while not verdict.supported and repairs < self._max_repairs:
+
+        def assess(candidate: Answer):
+            nonlocal prompt_tokens, completion_tokens
+            verdict = self._verifier.verify(question, candidate, evidence)
+            prompt_tokens += verdict.prompt_tokens or 0
+            completion_tokens += verdict.completion_tokens or 0
+            temporal = (
+                self._temporal_checker(candidate.text, candidate.tool_trace)
+                if self._temporal_checker is not None
+                else TemporalCheck(
+                    "not_applicable", reason="temporal checking tidak aktif"
+                )
+            )
+            consistent, tool_reason = tool_consistency(
+                candidate.tool_trace, abstained=candidate.abstained
+            )
+            reasons: list[str] = []
+            if verdict.reason:
+                reasons.append(verdict.reason)
+            if temporal.status not in ("not_applicable", "match"):
+                reasons.append(f"temporal {temporal.status}: {temporal.reason}")
+            if not consistent:
+                reasons.append(tool_reason)
+            supported = (
+                verdict.supported
+                and temporal.status in ("match", "not_applicable")
+                and consistent
+            )
+            report = VerificationReport(
+                supported=supported,
+                temporal=temporal,
+                tool_consistent=consistent,
+                llm_supported=verdict.supported,
+                reason="; ".join(reasons),
+            )
+            return report
+
+        report = assess(answer)
+        while not report.supported and repairs < self._max_repairs:
             user = (
                 self._repair.replace("{evidence}", render_evidence(evidence))
                 .replace("{question}", question)
                 .replace("{answer}", answer.text)
-                .replace("{reason}", verdict.reason)
+                .replace("{reason}", report.reason)
             )
             tool_block = render_tool_trace(answer.tool_trace)
             if tool_block:
@@ -153,13 +195,12 @@ class VerifyingGenerator:
                 raw=repaired.raw,
                 tool_trace=tool_trace,
                 tool_citations=tool_citations,
+                authorization_summary=authorization_summary,
             )
-            verdict = self._verifier.verify(question, answer, evidence)
-            prompt_tokens += verdict.prompt_tokens or 0
-            completion_tokens += verdict.completion_tokens or 0
+            report = assess(answer)
             repairs += 1
 
-        if not verdict.supported:
+        if not report.supported:
             return Answer(
                 text="Not enough evidence in the corpus.",
                 cited_chunk_ids=(),
@@ -171,6 +212,9 @@ class VerifyingGenerator:
                 repairs=repairs,
                 tool_trace=answer.tool_trace,
                 tool_citations=answer.tool_citations,
+                authorization_summary=authorization_summary,
+                temporal=report.temporal.as_dict(),
+                verification=report.as_dict(),
             )
         return Answer(
             text=answer.text,
@@ -183,4 +227,7 @@ class VerifyingGenerator:
             repairs=repairs,
             tool_trace=answer.tool_trace,
             tool_citations=answer.tool_citations,
+            authorization_summary=authorization_summary,
+            temporal=report.temporal.as_dict(),
+            verification=report.as_dict(),
         )

@@ -21,6 +21,9 @@ Rules for tools:
 - Never invent a tool result.
 - After a TOOL RESULT, answer the question or abstain. Do not call another tool unless it is necessary and still within the budget.
 - If a tool is denied or fails, answer from the evidence or abstain; do not claim the tool succeeded.
+- For document_version: data.revid is the revision id; data.snapshot is the snapshot name. Do not call a revid a snapshot.
+- For generation_check: if matches_claim is false, answer "No" and state the actual generation (data.label). Do not abstain just because the claimed generation is wrong.
+- A temporal claim must come from a TOOL RESULT, not from the evidence text alone.
 
 Otherwise return exactly one JSON object:
 {"answer": "...", "citations": [1, 2], "abstain": false}

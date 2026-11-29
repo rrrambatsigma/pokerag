@@ -7,6 +7,7 @@ import json
 import pandas as pd
 import pytest
 
+from pokerag.llm.tool_answer import synthesize_tool_answer
 from pokerag.tools.base import ToolError
 from pokerag.tools.catalog import DocumentCatalog
 from pokerag.tools.documents import document_version
@@ -137,3 +138,41 @@ def test_registry_executes_and_bounds_output() -> None:
 
     assert result.ok is False
     assert result.error == "output_too_large"
+
+
+def test_synthesize_tool_answer_from_version_and_generation() -> None:
+    version = [
+        {
+            "tool": "document_version",
+            "ok": True,
+            "data": {
+                "title": "Charizard",
+                "revid": 1001,
+                "rev_timestamp": "2026-11-01T10:00:00Z",
+                "snapshot": "tiny",
+            },
+        }
+    ]
+    generation = [
+        {
+            "tool": "generation_check",
+            "ok": True,
+            "data": {
+                "entity": "Treecko",
+                "generation": 3,
+                "label": "Generation III",
+                "claimed_generation": 1,
+                "matches_claim": False,
+            },
+        }
+    ]
+
+    version_answer = synthesize_tool_answer("What revision is Charizard?", version, [])
+    snapshot_answer = synthesize_tool_answer("Which snapshot is Charizard from?", version, [])
+    generation_answer = synthesize_tool_answer("Is Treecko Generation I?", generation, [])
+
+    assert "revision 1001" in version_answer
+    assert "2026-11-01" in version_answer
+    assert "snapshot tiny" in snapshot_answer
+    assert generation_answer == "No, Treecko is Generation III."
+    assert synthesize_tool_answer("What type is Charizard?", [], []) is None

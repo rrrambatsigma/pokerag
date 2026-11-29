@@ -29,6 +29,7 @@ from pokerag.llm.config import Ladder, load_ladder
 from pokerag.llm.planner import plan_subqueries
 from pokerag.llm.prompts import PromptSet, load_prompt_set
 from pokerag.llm.qwen import QwenGenerator
+from pokerag.llm.temporal import check_temporal
 from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.pipeline import Retriever
@@ -107,6 +108,8 @@ def run_variant(
     rerank: bool | None = None,
     planner: bool | None = None,
     verifier: bool | None = None,
+    load_in_4bit: bool = False,
+    reranker_device: str | None = None,
     generator: Generator | None = None,
     retriever: RetrieverLike | None = None,
     reranker: RerankerLike | None = None,
@@ -150,7 +153,7 @@ def run_variant(
         retriever = Retriever(cfg, strategy=variant.retrieval.strategy)
         owns_retriever = True
     if use_rerank and reranker is None and ladder.reranker is not None:
-        reranker = CrossEncoderReranker(ladder.reranker, device=device)
+        reranker = CrossEncoderReranker(ladder.reranker, device=reranker_device)
 
     seed = ladder.sampling.seeds[run_index]
 
@@ -218,6 +221,7 @@ def run_variant(
             seed=seed,
             use_evidence=uses_retrieval,
             device=device,
+            load_in_4bit=load_in_4bit,
             adapter_path=adapter_path,
         )
         answerer = base
@@ -233,6 +237,7 @@ def run_variant(
                 base,
                 tool_registry,
                 max_calls=ladder.tool_policy.max_calls,
+                temporal_checker=check_temporal,
             )
         if use_verifier:
             if ladder.verifier is None:
@@ -252,6 +257,7 @@ def run_variant(
                 system_prompt=base.system_text,
                 repair_template=repair_user,
                 max_repairs=ladder.verifier.max_repairs,
+                temporal_checker=check_temporal if variant.tools else None,
             )
         else:
             generator = answerer
@@ -274,6 +280,9 @@ def run_variant(
                 "repairs": answer.repairs,
                 "tool_trace": list(answer.tool_trace),
                 "tool_citations": list(answer.tool_citations),
+                "authorization_summary": answer.authorization_summary,
+                "temporal": answer.temporal,
+                "verification": answer.verification,
             }
         )
         records.append(
@@ -318,6 +327,8 @@ def run_variant(
             "reranker_model": ladder.reranker.model_id if ladder.reranker else None,
             "reranker_revision": ladder.reranker.revision if ladder.reranker else None,
             "mode_override": mode,
+            "load_in_4bit": load_in_4bit,
+            "reranker_device": reranker_device,
             "filters": {
                 query.query_id: query.filters.as_dict()
                 for query in ordered
@@ -329,6 +340,11 @@ def run_variant(
             "tool_schema_sha256": (
                 tool_registry.schema_sha256() if tool_registry is not None else None
             ),
+            "temporal_policy": {
+                "enabled": bool(variant.tools),
+                "checker": "deterministic_v1",
+            },
+            "tool_trace_version": "v1",
             "planner": use_planner,
             "verifier": use_verifier,
             "verifier_max_repairs": (

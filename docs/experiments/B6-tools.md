@@ -4,8 +4,10 @@
 - base model: `Qwen/Qwen2.5-1.5B-Instruct`
 - tools: `document_version`, `generation_check`
 - policy: maksimal 2 call/query, timeout 2 detik, output maksimal 4.000 karakter
-- status: implementasi selesai, **run A5 belum dijalankan** karena mesin ini
-  belum punya model Qwen di GPU.
+- temporal checker: deterministik, status `match`/`mismatch`/`unverified`/`not_applicable`
+- verifikasi: verifier LLM + temporal check + tool consistency
+- status: implementasi selesai, **run A5 belum dijalankan** karena bobot Qwen
+  belum dimuat di GPU.
 
 ## Yang sudah diuji offline
 
@@ -21,8 +23,13 @@
 | agent: tool -> hasil -> jawaban | lulus |
 | agent: tool error -> fallback/abstain | lulus |
 | batas 2 call | lulus |
+| duplicate call ditolak | lulus |
+| authorization summary | lulus |
+| temporal: revid/tanggal/generasi cocok | lulus |
+| temporal mismatch -> repair -> abstain | lulus |
+| klaim temporal tanpa tool -> unverified | lulus |
 | trace dipertahankan verifier | lulus |
-| API mengembalikan `toolCalls` | lulus |
+| API mengembalikan `toolCalls` + temporal + verification | lulus |
 
 Smoke pada katalog nyata:
 
@@ -33,27 +40,57 @@ Smoke pada katalog nyata:
 - `document_version("../../etc/passwd")` -> `authorized=false`,
   `error=unknown_doc`.
 
-## Rencana run A5
+## Run A5
 
 Query set: `data/benchmark/tools/dev_tools.jsonl` (15 query dev).
+
+Setup yang dipakai:
+
+- generator: Qwen2.5-1.5B-Instruct, 4-bit NF4
+- embedder: `bge-m3` di GPU
+- reranker: `bge-reranker-v2-m3` di CPU (VRAM 4 GB)
+- retrieval: hybrid fixed, top-5, reranker 20 kandidat
+- verifier: aktif; temporal checker aktif untuk B6
 
 Bandingkan:
 
 1. B4 tanpa tool.
-2. B6 dengan tool.
+2. B6 dengan tool, temporal check, dan deterministic tool-answer renderer.
+
+### Baseline B4
+
+| Metrik | B4 |
+|---|---:|
+| tool selection accuracy | 0.000 |
+| argument accuracy | 0.000 |
+| execution success rate | 0.000 |
+| temporal match rate | 0.000 |
+| abstain rate | 0.133 |
+
+B4 menjawab dari evidence tanpa metadata tool. Inspeksi manual pada 15 query:
+8/15 benar (terutama pertanyaan generasi yang mudah), 5/15 salah pada
+revisi/snapshot, dan 2/15 abstain pada klaim generasi yang salah. Angka ini
+adalah pilot dev, bukan human judgment final.
+
+### B6
+
+Hasil B6 diisi setelah run 15 query selesai. Status saat dokumen ini ditulis:
+run sedang dijalankan; tabel B6 belum diklaim.
 
 Metrik:
 
 - tool selection accuracy
 - argument accuracy
 - execution success rate
-- unauthorized tool block rate
+- temporal match rate
+- abstain rate
 - answer correctness (human judgment)
 - citation support (qrels/judgment)
 - latency p50/p95
 
-Tool metrics bisa dihitung tanpa qrels. Answer correctness dan citation support
-ditandai `n/a` sampai adjudikasi test selesai; jangan klaim A5 final sebelum itu.
+Tool dan temporal metrics dihitung deterministik. Answer correctness dan
+citation support ditandai `n/a` sampai adjudikasi test selesai; jangan klaim A5
+final sebelum itu.
 
 ## Perintah yang disiapkan
 
@@ -62,12 +99,17 @@ ditandai `n/a` sampai adjudikasi test selesai; jangan klaim A5 final sebelum itu
 pokerag-tools document_version --doc-id bulba:0002363
 pokerag-tools generation_check --entity Treecko --claimed-generation 3
 
-# run A5
+# run A5 (4-bit untuk RTX 2050 4 GB; reranker di CPU)
 pokerag-generate --variant B4 --queries data/benchmark/tools/dev_tools.jsonl \
-  --limit 15 --device cuda --out-root artifacts/runs
+  --limit 15 --device cuda --load-in-4bit --reranker-device cpu \
+  --out-root artifacts/runs
 
 pokerag-generate --variant B6 --queries data/benchmark/tools/dev_tools.jsonl \
-  --limit 15 --device cuda --out-root artifacts/runs
+  --limit 15 --device cuda --load-in-4bit --reranker-device cpu \
+  --out-root artifacts/runs
+
+python scripts/score_b6_tools.py \
+  --predictions artifacts/runs/B6-r00/predictions.jsonl
 ```
 
 ## Batasan

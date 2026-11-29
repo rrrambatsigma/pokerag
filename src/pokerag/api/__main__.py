@@ -15,6 +15,7 @@ from pokerag.llm.agent import AgenticGenerator
 from pokerag.llm.config import load_ladder
 from pokerag.llm.prompts import load_prompt_set
 from pokerag.llm.qwen import QwenGenerator
+from pokerag.llm.temporal import check_temporal
 from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
 from pokerag.core.logging import get_logger
 from pokerag.retrieval.config import load_retrieval_config
@@ -74,6 +75,7 @@ def build_app(args: argparse.Namespace):
             base,
             registry,
             max_calls=ladder.tool_policy.max_calls,
+            temporal_checker=check_temporal,
         )
     if variant.verifier:
         if ladder.verifier is None:
@@ -91,6 +93,7 @@ def build_app(args: argparse.Namespace):
                 encoding="utf-8"
             ),
             max_repairs=ladder.verifier.max_repairs,
+            temporal_checker=check_temporal if variant.tools else None,
         )
 
     reranker = None
