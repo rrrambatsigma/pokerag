@@ -58,6 +58,12 @@ class AdapterRef(Strict):
     reason: str | None = None
 
 
+class ToolPolicy(Strict):
+    max_calls: int = 2
+    timeout_seconds: float = 2.0
+    max_output_chars: int = 4000
+
+
 class Variant(Strict):
     system_prompt: str
     user_prompt: str
@@ -77,6 +83,7 @@ class Ladder(Strict):
     sampling: SamplingRef
     reranker: RerankerRef | None = None
     verifier: VerifierRef | None = None
+    tool_policy: ToolPolicy = Field(default_factory=ToolPolicy)
     configs: dict[str, Variant]
 
     def require_pinned(self) -> None:
@@ -177,6 +184,13 @@ def load_ladder(path: str | Path) -> Ladder:
                     problems.append(f"prompt verifier tidak ada: {relative}")
             if ladder.verifier.max_repairs < 0:
                 problems.append("verifier.max_repairs tidak boleh negatif")
+
+    if ladder.tool_policy.max_calls < 1:
+        problems.append("tool_policy.max_calls harus >= 1")
+    if ladder.tool_policy.timeout_seconds <= 0:
+        problems.append("tool_policy.timeout_seconds harus > 0")
+    if ladder.tool_policy.max_output_chars < 1:
+        problems.append("tool_policy.max_output_chars harus >= 1")
 
     for name in EXPECTED:
         variant = ladder.configs.get(name)

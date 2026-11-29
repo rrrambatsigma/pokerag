@@ -305,6 +305,7 @@ def create_app(
             text=answer.text,
             createdAt=int(time.time() * 1000),
             citations=citations,
+            toolCalls=list(answer.tool_trace),
             settings=request.settings,
             pending=False,
         )

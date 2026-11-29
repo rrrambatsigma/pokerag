@@ -56,6 +56,7 @@ class ChatMessage(BaseModel):
     text: str
     createdAt: int
     citations: list[Citation] = Field(default_factory=list)
+    toolCalls: list[dict] = Field(default_factory=list)
     settings: SettingsModel
     pending: bool = False
 

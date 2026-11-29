@@ -310,6 +310,28 @@ def test_b4_planner_retrieves_each_entity(tmp_path: Path) -> None:
     assert manifest["extra"]["planner"] is True
 
 
+def test_b6_manifest_records_tools_and_policy(tmp_path: Path) -> None:
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B6",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=FakeRetriever(),
+        reranker=FakeReranker(),
+    )
+
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    prediction = json.loads(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+
+    assert manifest["extra"]["tools"] == ["document_version", "generation_check"]
+    assert manifest["extra"]["tool_policy"]["max_calls"] == 2
+    assert prediction["tool_trace"] == []
+
+
 def filtered_query_file(tmp_path: Path) -> Path:
     path = tmp_path / "filtered.jsonl"
     path.write_text(

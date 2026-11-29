@@ -2,7 +2,9 @@
 
 **Evidence-Grounded Pokémon Knowledge Assistant Using Hybrid and Adaptive Retrieval**
 
-Status: **tahap 3 — retrieval hybrid (dense + BM25)** plus UI demo (mock); generator LLM dan evaluasi generatif belum ada.
+Status: **ladder B0–B6** — retrieval hybrid, generator Qwen, B5 dataset/training,
+dan B6 tool read-only; UI/API tersedia. Hasil eksperimen final menunggu qrels test
+dan adjudikasi.
 
 ## Apa yang sudah ada
 
@@ -36,11 +38,11 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (197 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (217 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
 database, cache terikat identitas embedder, gate pemotongan chunk, uji
-retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, serta filter
-metadata B3).
+retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, filter
+metadata B3, serta tool authorization dan loop B6).
 
 ## Bootstrap dari artefak beku
 
@@ -311,7 +313,7 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 | B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit (ADR-0022) |
 | B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
 | B5 | hybrid, fixed | adapter LoRA/QLoRA dari data fakta (ADR-0020), dilatih per seed |
-| B6 | hybrid, fixed | tool call terstruktur, parent B4 |
+| B6 | hybrid, fixed | agent tool read-only `document_version` + `generation_check`, authorization, trace (ADR-0023) |
 
 ```python
 from pokerag.llm.config import load_ladder
@@ -367,6 +369,22 @@ pokerag-generate --variant B4 --no-planner ...    # verifier saja
 
 Pada q0005 dan q0009, planner saja masih salah, sedangkan verifier saja
 memperbaiki keduanya dengan satu repair. Rinciannya di ADR-0018.
+
+B6 menambahkan dua tool read-only, `document_version` dan `generation_check`.
+Tool hanya bisa dipanggil dari allowlist, argumennya divalidasi, dan loop
+dibatasi dua panggilan per query. Trace tool masuk ke `predictions.jsonl` dan
+manifest.
+
+```bash
+pokerag-generate --variant B6 --queries data/benchmark/tools/dev_tools.jsonl
+pokerag-api --variant B6 --port 8000
+
+# jalankan tool tanpa model, untuk audit
+pokerag-tools document_version --doc-id bulba:0002363
+pokerag-tools generation_check --entity Treecko --claimed-generation 3
+```
+
+Rincian kontrak dan batasannya di ADR-0023.
 
 Hasil prediksi bisa langsung dinilai:
 
@@ -481,17 +499,19 @@ src/pokerag/core/          hashing, JSONL, logging
 src/pokerag/ingest/        select, fetch, clean, dedup, validate, freeze, cli
 src/pokerag/chunking/      fixed, heading, hierarchical, tokenizer, cli
 src/pokerag/index/         build, embedding cache, Qdrant, BM25, identitas, cli
-src/pokerag/retrieval/     dense, BM25, RRF, guard, pipeline, evaluasi, cli
-frontend/                  UI React (Vite): chat, sitasi, setelan, riwayat (mock)
-data/benchmark/qrels/      qrels dev (di-commit, dinilai di level dokumen)
-tests/unit/                offset, dedup, politeness, seleksi, lisensi, index, retrieval
+src/pokerag/retrieval/     dense, BM25, RRF, filter metadata, guard, pipeline, evaluasi, cli
+src/pokerag/llm/           Qwen, planner, verifier, agent tool B6, prompt
+src/pokerag/tools/         katalog dokumen, tool read-only, registry, authorization, cli
+frontend/                  UI React (Vite): chat, sitasi, setelan, riwayat; fallback mock
+data/benchmark/qrels/      qrels dev dan dev_filter (dinilai di level dokumen)
+data/benchmark/tools/      query dev untuk evaluasi tool B6
+tests/unit/                offset, dedup, politeness, seleksi, lisensi, index, retrieval, tools
 artifacts/corpus/<name>/   artefak (diabaikan git), hanya manifest yang di-commit
 docs/adr/                  keputusan teknis
-docs/experiments/          tabel A1 dan B1 (di-commit, hasil run)
+docs/experiments/          tabel A1, B1, B3, dan B6 (di-commit)
 docs/models/               identitas embedder (di-commit, hasil build)
 ```
 
 ## Keputusan yang masih terbuka
 
-* Sumber data untuk LoRA B5 (korpus ini NC, jadi tidak boleh dipakai untuk training).
 * Base generator B0–B5 (3B vs 1.5B) — memengaruhi seluruh rangkaian eksperimen.

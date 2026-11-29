@@ -187,6 +187,42 @@ def test_chat_falls_back_to_top_source_when_model_omits_citations() -> None:
     assert message["citations"][0]["chunkId"] == "c1"
 
 
+class TooledGenerator:
+    name = "tooled"
+
+    def generate(self, question, evidence):
+        return Answer(
+            text="The page is at revision 1001.",
+            cited_chunk_ids=(evidence[0].chunk_id,) if evidence else (),
+            abstained=False,
+            tool_trace=(
+                {
+                    "tool": "document_version",
+                    "arguments": {"doc_id": "d1"},
+                    "authorized": True,
+                    "ok": True,
+                    "elapsed_ms": 1.0,
+                    "data": {"revid": 1001},
+                },
+            ),
+            tool_citations=("d1",),
+        )
+
+
+def test_chat_returns_tool_trace() -> None:
+    app = create_app(
+        retrievers={"heading": FakeRetriever([hit()])},
+        doc_meta=META,
+        generator=TooledGenerator(),
+    )
+    with TestClient(app) as http:
+        response = http.post("/api/chat", json={"message": "revision?"})
+
+    message = response.json()["message"]
+    assert message["toolCalls"][0]["tool"] == "document_version"
+    assert message["toolCalls"][0]["data"]["revid"] == 1001
+
+
 def test_search_passes_metadata_filter() -> None:
     http, retriever = client()
     with http:

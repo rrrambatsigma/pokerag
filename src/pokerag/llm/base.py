@@ -28,6 +28,8 @@ class Answer:
     raw: str | None = None
     verified: bool | None = None
     repairs: int = 0
+    tool_trace: tuple[dict, ...] = ()
+    tool_citations: tuple[str, ...] = ()
 
 
 class Generator(Protocol):

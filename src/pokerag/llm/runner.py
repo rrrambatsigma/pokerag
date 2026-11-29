@@ -23,6 +23,7 @@ from pokerag.bench.manifest import (
 from pokerag.core.hashing import sha256_file
 from pokerag.core.jsonl import write_jsonl
 from pokerag.eval.qrels import load_queries
+from pokerag.llm.agent import AgenticGenerator
 from pokerag.llm.base import Answer, Generator
 from pokerag.llm.config import Ladder, load_ladder
 from pokerag.llm.planner import plan_subqueries
@@ -34,6 +35,8 @@ from pokerag.retrieval.pipeline import Retriever
 from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.retrieval.rerank import Reranker as RerankerLike
 from pokerag.retrieval.types import Hit
+from pokerag.tools.catalog import load_document_catalog
+from pokerag.tools.registry import build_registry
 
 DEFAULT_RETRIEVAL = "configs/retrieval.v2.yaml"
 
@@ -206,6 +209,7 @@ def run_variant(
             raise FileNotFoundError(f"adapter tidak ditemukan: {candidate}")
         adapter_path = str(candidate)
 
+    tool_registry = None
     if generator is None:
         base = QwenGenerator(
             ladder.base_model,
@@ -216,6 +220,20 @@ def run_variant(
             device=device,
             adapter_path=adapter_path,
         )
+        answerer = base
+        if variant.tools:
+            catalog = load_document_catalog(cfg.index_config())
+            tool_registry = build_registry(
+                catalog,
+                variant.tools,
+                max_output_chars=ladder.tool_policy.max_output_chars,
+                timeout_seconds=ladder.tool_policy.timeout_seconds,
+            )
+            answerer = AgenticGenerator(
+                base,
+                tool_registry,
+                max_calls=ladder.tool_policy.max_calls,
+            )
         if use_verifier:
             if ladder.verifier is None:
                 raise ValueError("config memakai verifier tetapi blok verifier tidak ada")
@@ -229,14 +247,14 @@ def run_variant(
                 encoding="utf-8"
             )
             generator = VerifyingGenerator(
-                base,
+                answerer,
                 QwenVerifier(base, verifier_system, verifier_user),
                 system_prompt=base.system_text,
                 repair_template=repair_user,
                 max_repairs=ladder.verifier.max_repairs,
             )
         else:
-            generator = base
+            generator = answerer
 
     predictions: list[dict] = []
     records: list[RequestRecord] = []
@@ -254,6 +272,8 @@ def run_variant(
                 "citations": _citation_payload(answer, hits),
                 "verified": answer.verified,
                 "repairs": answer.repairs,
+                "tool_trace": list(answer.tool_trace),
+                "tool_citations": list(answer.tool_citations),
             }
         )
         records.append(
@@ -304,6 +324,11 @@ def run_variant(
                 if query.filters is not None
             }
             or None,
+            "tools": list(variant.tools),
+            "tool_policy": ladder.tool_policy.model_dump(),
+            "tool_schema_sha256": (
+                tool_registry.schema_sha256() if tool_registry is not None else None
+            ),
             "planner": use_planner,
             "verifier": use_verifier,
             "verifier_max_repairs": (

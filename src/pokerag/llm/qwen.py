@@ -210,6 +210,16 @@ class QwenGenerator:
     def system_text(self) -> str:
         return render_system(self._prompt_set)
 
+    @property
+    def prompt_set(self) -> PromptSet:
+        return self._prompt_set
+
+    def messages(self, question: str, evidence: Sequence[Hit]) -> list[dict[str, str]]:
+        """Chat messages for one question, including evidence when enabled."""
+        return build_messages(
+            self._prompt_set, question, evidence, use_evidence=self._use_evidence
+        )
+
     def complete(
         self,
         messages: Sequence[dict[str, str]],

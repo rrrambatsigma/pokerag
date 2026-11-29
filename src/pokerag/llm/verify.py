@@ -16,6 +16,7 @@ from typing import Protocol
 from pokerag.llm.base import Answer, Completion
 from pokerag.llm.prompts import render_evidence
 from pokerag.llm.qwen import QwenGenerator, _extract_payload, parse_answer
+from pokerag.llm.tool_parser import render_tool_trace
 from pokerag.retrieval.types import Hit
 
 SUPPORTED_FIELD = re.compile(r'"supported"\s*:\s*(true|false)', re.IGNORECASE)
@@ -74,6 +75,9 @@ class QwenVerifier:
             .replace("{question}", question)
             .replace("{answer}", answer.text)
         )
+        tool_block = render_tool_trace(answer.tool_trace)
+        if tool_block:
+            user = user.rstrip() + "\n\n" + tool_block
         completion = self._model.complete(
             [
                 {"role": "system", "content": self._system},
@@ -113,6 +117,8 @@ class VerifyingGenerator:
 
     def generate(self, question: str, evidence: Sequence[Hit]) -> Answer:
         answer = self._base.generate(question, evidence)
+        tool_trace = answer.tool_trace
+        tool_citations = answer.tool_citations
         prompt_tokens = answer.prompt_tokens or 0
         completion_tokens = answer.completion_tokens or 0
 
@@ -128,6 +134,9 @@ class VerifyingGenerator:
                 .replace("{answer}", answer.text)
                 .replace("{reason}", verdict.reason)
             )
+            tool_block = render_tool_trace(answer.tool_trace)
+            if tool_block:
+                user = user.rstrip() + "\n\n" + tool_block
             completion: Completion = self._base.complete(
                 [
                     {"role": "system", "content": self._system},
@@ -136,7 +145,15 @@ class VerifyingGenerator:
             )
             prompt_tokens += completion.prompt_tokens or 0
             completion_tokens += completion.completion_tokens or 0
-            answer = parse_answer(completion.text, evidence)
+            repaired = parse_answer(completion.text, evidence)
+            answer = Answer(
+                text=repaired.text,
+                cited_chunk_ids=repaired.cited_chunk_ids,
+                abstained=repaired.abstained,
+                raw=repaired.raw,
+                tool_trace=tool_trace,
+                tool_citations=tool_citations,
+            )
             verdict = self._verifier.verify(question, answer, evidence)
             prompt_tokens += verdict.prompt_tokens or 0
             completion_tokens += verdict.completion_tokens or 0
@@ -152,6 +169,8 @@ class VerifyingGenerator:
                 raw=answer.raw,
                 verified=False,
                 repairs=repairs,
+                tool_trace=answer.tool_trace,
+                tool_citations=answer.tool_citations,
             )
         return Answer(
             text=answer.text,
@@ -162,4 +181,6 @@ class VerifyingGenerator:
             raw=answer.raw,
             verified=True,
             repairs=repairs,
+            tool_trace=answer.tool_trace,
+            tool_citations=answer.tool_citations,
         )
