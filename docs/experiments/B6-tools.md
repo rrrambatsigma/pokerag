@@ -74,23 +74,34 @@ adalah pilot dev, bukan human judgment final.
 
 ### B6
 
-Hasil B6 diisi setelah run 15 query selesai. Status saat dokumen ini ditulis:
-run sedang dijalankan; tabel B6 belum diklaim.
+Run 15 query dengan kode final: Qwen 4-bit, embedder GPU, reranker CPU,
+temporal checker aktif, deterministic tool-answer renderer aktif.
 
-Metrik:
+| Metrik | B4 | B6 |
+|---|---:|---:|
+| tool selection accuracy | 0.000 | **1.000** |
+| argument accuracy | 0.000 | **1.000** |
+| execution success rate | 0.000 | **1.000** |
+| temporal match rate | 0.000 | **0.933** |
+| abstain rate | 0.133 | **0.067** |
+| manual answer correctness | 8/15 | **14/15** |
+| latency p50 | 103.6 s | 145.6 s |
+| latency p95 | 138.9 s | 170.1 s |
 
-- tool selection accuracy
-- argument accuracy
-- execution success rate
-- temporal match rate
-- abstain rate
-- answer correctness (human judgment)
-- citation support (qrels/judgment)
-- latency p50/p95
+Catatan:
 
-Tool dan temporal metrics dihitung deterministik. Answer correctness dan
-citation support ditandai `n/a` sampai adjudikasi test selesai; jangan klaim A5
-final sebelum itu.
+- B6 memakai tool pada **15/15** query; B4 tidak punya tool.
+- Temporal match 14/15. Satu query (`t013`, “Is Torchic a Generation II
+  Pokemon?”) berakhir abstain setelah verifier menolak; tool sendiri sudah
+  mengembalikan `generation=3, matches_claim=false`.
+- `t011` menjawab “Treecko is a Generation III Pokemon.”, yang secara fakta
+  membantah klaim Generation I walau tidak diawali “No”.
+- Latency B6 lebih tinggi karena verifier dan tool loop; angka ini bukan
+  latency produksi.
+
+Tool dan temporal metrics dihitung deterministik. Answer correctness di atas
+adalah inspeksi manual pada 15 query dev. Citation support dan human judgment
+final tetap menunggu qrels test/adjudikasi; jangan klaim A5 final sebelum itu.
 
 ## Perintah yang disiapkan
 

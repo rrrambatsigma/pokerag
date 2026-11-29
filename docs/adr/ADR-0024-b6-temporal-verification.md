@@ -54,6 +54,24 @@ berarti **konsistensi terhadap snapshot**, bukan perbandingan lintas waktu.
   melakukan repair atau abstain. Ini bisa menurunkan jawaban benar secara
   kebetulan; itu trade-off yang disengaja.
 
+## Angka A5 dev
+
+Pada 15 query `dev_tools.jsonl` dengan Qwen 4-bit, embedder GPU, dan reranker
+CPU:
+
+| Metrik | B4 | B6 |
+|---|---:|---:|
+| tool selection | 0/15 | 15/15 |
+| argument accuracy | 0/15 | 15/15 |
+| execution success | 0/15 | 15/15 |
+| temporal match | 0/15 | 14/15 |
+| jawaban benar (manual) | 8/15 | 14/15 |
+| abstain | 2/15 | 1/15 |
+
+Ini hasil dev, bukan benchmark final. Satu query B6 abstain setelah verifier
+menolak jawaban yang sebenarnya sudah didukung tool; kasus itu dicatat sebagai
+kegagalan verifier, bukan disembunyikan.
+
 ## Alternatif yang ditolak
 
 - **Hanya mengandalkan verifier LLM.** Tidak deterministik dan tidak cukup untuk

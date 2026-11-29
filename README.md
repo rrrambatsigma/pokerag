@@ -388,7 +388,10 @@ pokerag-tools document_version --doc-id bulba:0002363
 pokerag-tools generation_check --entity Treecko --claimed-generation 3
 ```
 
-Rincian kontrak dan batasannya di ADR-0023.
+Pada 15 query dev, B6 memilih tool 15/15, argumen 15/15, eksekusi 15/15,
+temporal match 14/15, dan jawaban benar 14/15 secara inspeksi manual. B4 tanpa
+tool hanya 8/15. Rincian dan batasannya di ADR-0023/0024 dan
+`docs/experiments/B6-tools.md`.
 
 Hasil prediksi bisa langsung dinilai:
 
