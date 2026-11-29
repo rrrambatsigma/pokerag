@@ -38,7 +38,7 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (217 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (218 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
 database, cache terikat identitas embedder, gate pemotongan chunk, uji
 retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, filter
@@ -310,7 +310,7 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 | B0 | off | prompt polos, tanpa tool |
 | B1 | off | few-shot, constraint, skema output, policy abstain |
 | B2 | dense, fixed | RAG dasar, top-k |
-| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit (ADR-0022) |
+| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit; diuji pada 14 query dev (ADR-0022) |
 | B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
 | B5 | hybrid, fixed | adapter LoRA/QLoRA dari data fakta (ADR-0020), dilatih per seed |
 | B6 | hybrid, fixed | agent tool read-only `document_version` + `generation_check`, authorization, trace (ADR-0023) |
@@ -429,6 +429,11 @@ API menerima `types`, `generation`, `doc_id`, dan `heading`; chat menerima
 juga boleh membawa field `filter` per baris, dan runner meneruskannya ke
 retrieval serta mencatatnya di manifest. UI belum menampilkan kontrol filter,
 jadi untuk sekarang pakai API/CLI. Rincian dan batasannya di ADR-0022.
+
+Pada 14 query dev ber-filter, B3 hybrid/fixed + reranker menghasilkan MRR@5
+0,929 dan nDCG@5 0,947; filter on/off memberi ranking yang sama dengan
+`filter_compliance = 1,000` dan `empty_rate = 0,000`. Tabel lengkap dan
+sensitivity `heading` ada di `docs/experiments/B3-metadata-filter.md`.
 
 Untuk demo, API menjalankan B4 dengan Qwen **fp16**, sama seperti eksperimen.
 bge-m3 untuk query berjalan di CPU, reranker di GPU, sehingga total VRAM sekitar

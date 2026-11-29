@@ -13,10 +13,12 @@ import json
 import sys
 from pathlib import Path
 
+from pokerag.llm.config import load_ladder
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.eval import evaluate, load_qrels, write_reports
 from pokerag.retrieval.filters import MetadataFilter
 from pokerag.retrieval.pipeline import Retriever
+from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.retrieval.types import MODES
 
 DEFAULT_CONFIG = "configs/retrieval.v2.yaml"
@@ -106,6 +108,21 @@ def cmd_eval(args) -> int:
 
     qrels = load_qrels(Path(args.qrels))
     apply_filters = not args.no_filters
+    reranker = None
+    reranker_meta = None
+    if args.rerank:
+        ladder = load_ladder(Path(args.ladder))
+        ladder.require_pinned()
+        if ladder.reranker is None:
+            raise SystemExit("--rerank dipakai tetapi blok reranker tidak ada")
+        reranker = CrossEncoderReranker(ladder.reranker, device=args.rerank_device)
+        reranker_meta = {
+            "model": ladder.reranker.model_id,
+            "revision": ladder.reranker.revision,
+            "device": args.rerank_device,
+            "candidates": args.rerank_candidates,
+        }
+
     with Retriever(cfg, strategy=strategy) as retriever:
         doc_meta = None
         if apply_filters and any(qrel.filters is not None for qrel in qrels):
@@ -117,6 +134,8 @@ def cmd_eval(args) -> int:
             ks=ks,
             apply_filters=apply_filters,
             doc_meta=doc_meta,
+            rerank=reranker.rerank if reranker is not None else None,
+            rerank_candidates=args.rerank_candidates,
         )
         meta = {
             "qrels": str(args.qrels),
@@ -130,6 +149,7 @@ def cmd_eval(args) -> int:
             "weights": cfg.weights,
             "ks": result["ks"],
             "filters_applied": apply_filters,
+            "rerank": reranker_meta,
             "title": args.title,
         }
         write_reports(
@@ -205,6 +225,27 @@ def main(argv: list[str] | None = None) -> int:
         "--no-filters",
         action="store_true",
         help="abaikan filter di qrels; dipakai untuk baseline A/B B3",
+    )
+    evaluate_parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="jalankan reranker B3 pada kandidat hybrid",
+    )
+    evaluate_parser.add_argument(
+        "--rerank-device",
+        default="cpu",
+        help="device reranker; cpu disarankan saat embedder memakai GPU 4 GB",
+    )
+    evaluate_parser.add_argument(
+        "--rerank-candidates",
+        type=int,
+        default=20,
+        help="jumlah kandidat yang masuk reranker",
+    )
+    evaluate_parser.add_argument(
+        "--ladder",
+        default="configs/ladder.yaml",
+        help="sumber konfigurasi reranker",
     )
     evaluate_parser.add_argument(
         "--title",

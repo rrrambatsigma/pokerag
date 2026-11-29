@@ -12,7 +12,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from pokerag.core.jsonl import atomic_write_text, read_jsonl, write_json
 from pokerag.retrieval.document_meta import DocMeta
@@ -104,12 +104,16 @@ def evaluate(
     *,
     apply_filters: bool = True,
     doc_meta: Mapping[str, DocMeta] | None = None,
+    rerank: Callable[[str, Sequence[Hit], int], Sequence[Hit]] | None = None,
+    rerank_candidates: int = 20,
 ) -> dict:
     """Run every query in every mode and aggregate the metrics.
 
     ``retriever`` only needs a ``search(query, mode=..., top_k=..., filters=...)``
     method, which keeps this testable with a stub. ``apply_filters=False`` runs
     the same filtered qrels without passing the filter, which is the B3 A/B.
+    ``rerank`` is an optional callable ``(query, hits, top_k) -> hits`` applied
+    after retrieval and before scoring, matching B3's retrieval pass.
     """
     cuts = sorted({int(k) for k in ks})
     if not cuts or cuts[0] < 1:
@@ -121,9 +125,12 @@ def evaluate(
         for qrel in qrels:
             filters = qrel.filters if apply_filters else None
             search_kwargs = {"filters": filters} if filters is not None else {}
+            candidate_k = max(depth, rerank_candidates) if rerank is not None else depth
             hits = retriever.search(
-                qrel.query, mode=mode, top_k=depth, **search_kwargs
+                qrel.query, mode=mode, top_k=candidate_k, **search_kwargs
             )
+            if rerank is not None:
+                hits = list(rerank(qrel.query, hits, depth))
             scores = score_hits(hits, qrel, cuts)
             row = {
                 "query_id": qrel.query_id,

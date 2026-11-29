@@ -217,6 +217,32 @@ def test_evaluate_runs_every_mode_and_aggregates():
     assert result["modes"]["bm25"]["summary"]["mrr@1"] == 1.0
 
 
+def test_evaluate_can_apply_a_reranker() -> None:
+    class Stub:
+        def search(self, query, mode="hybrid", top_k=5):
+            return [hit(1, "d1"), hit(2, "d2")]
+
+    def rerank(query, hits, top_k):
+        return [
+            hit(index, item.doc_id)
+            for index, item in enumerate(reversed(hits), start=1)
+        ][:top_k]
+
+    qrel = Qrel(query_id="q1", query="q", doc_id="d2")
+    baseline = evaluate(Stub(), [qrel], modes=["hybrid"], ks=[1])
+    reranked = evaluate(
+        Stub(),
+        [qrel],
+        modes=["hybrid"],
+        ks=[1],
+        rerank=rerank,
+        rerank_candidates=2,
+    )
+
+    assert baseline["modes"]["hybrid"]["summary"]["recall@1"] == 0.0
+    assert reranked["modes"]["hybrid"]["summary"]["recall@1"] == 1.0
+
+
 def test_load_qrels_keeps_order_and_rejects_duplicates(tmp_path: Path):
     path = tmp_path / "qrels.jsonl"
     write_jsonl(
