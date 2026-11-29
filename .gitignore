@@ -10,6 +10,10 @@ dist/
 # Secrets
 .env
 
+# Local course attachments (assignment brief, not for distribution)
+Checklist (1).xlsx
+NLP_IR (1).pdf
+
 # Tool screenshots (OpenChamber browser panel)
 .openchamber/
 
