@@ -171,9 +171,15 @@ def run_variant(
                 )
                 candidates: list[Hit] = []
                 seen: set[str] = set()
+                search_kwargs = (
+                    {"filters": query.filters} if query.filters is not None else {}
+                )
                 for subquery in subqueries:
                     for hit in retriever.search(
-                        subquery, mode=effective_mode, top_k=candidate_k
+                        subquery,
+                        mode=effective_mode,
+                        top_k=candidate_k,
+                        **search_kwargs,
                     ):
                         if hit.chunk_id not in seen:
                             seen.add(hit.chunk_id)
@@ -292,6 +298,12 @@ def run_variant(
             "reranker_model": ladder.reranker.model_id if ladder.reranker else None,
             "reranker_revision": ladder.reranker.revision if ladder.reranker else None,
             "mode_override": mode,
+            "filters": {
+                query.query_id: query.filters.as_dict()
+                for query in ordered
+                if query.filters is not None
+            }
+            or None,
             "planner": use_planner,
             "verifier": use_verifier,
             "verifier_max_repairs": (

@@ -46,10 +46,18 @@ class FakeRetriever:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, int]] = []
+        self.filters: list[object] = []
         self.closed = False
 
-    def search(self, query: str, mode: str = "hybrid", top_k: int = 5) -> list[Hit]:
+    def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int = 5,
+        filters=None,
+    ) -> list[Hit]:
         self.calls.append((query, mode, top_k))
+        self.filters.append(filters)
         return [hit()]
 
     def close(self) -> None:
@@ -300,3 +308,43 @@ def test_b4_planner_retrieves_each_entity(tmp_path: Path) -> None:
     assert "What egg group is Treecko?" in queries
     assert "What egg group is Mudkip?" in queries
     assert manifest["extra"]["planner"] is True
+
+
+def filtered_query_file(tmp_path: Path) -> Path:
+    path = tmp_path / "filtered.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "query_id": "q1",
+                "text": "Which Fire-type from Generation I?",
+                "filter": {"types": ["fire"], "generation": 1},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_runner_forwards_query_filters_and_records_them(tmp_path: Path) -> None:
+    retriever = FakeRetriever()
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B3",
+        queries_path=filtered_query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=retriever,
+        reranker=FakeReranker(),
+    )
+
+    filters = retriever.filters[-1]
+    assert filters is not None
+    assert filters.types == ("fire",)
+    assert filters.generations == (1,)
+
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["extra"]["filters"] == {
+        "q1": {"types": ["fire"], "generations": [1]}
+    }

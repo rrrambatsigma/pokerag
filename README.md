@@ -36,10 +36,11 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (54 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (197 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
-database, cache terikat identitas embedder, gate pemotongan chunk, serta uji
-retrieval: RRF, guard index basi, isolasi mode, dan metrik evaluasi).
+database, cache terikat identitas embedder, gate pemotongan chunk, uji
+retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, serta filter
+metadata B3).
 
 ## Bootstrap dari artefak beku
 
@@ -307,9 +308,9 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 | B0 | off | prompt polos, tanpa tool |
 | B1 | off | few-shot, constraint, skema output, policy abstain |
 | B2 | dense, fixed | RAG dasar, top-k |
-| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata |
+| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit (ADR-0022) |
 | B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
-| B5 | hybrid, fixed | adapter LoRA/QLoRA, **nonaktif** karena lisensi |
+| B5 | hybrid, fixed | adapter LoRA/QLoRA dari data fakta (ADR-0020), dilatih per seed |
 | B6 | hybrid, fixed | tool call terstruktur, parent B4 |
 
 ```python
@@ -391,11 +392,25 @@ cd frontend && npm run dev
 | Endpoint | Isi |
 |---|---|
 | `GET /api/health` | snapshot, `index_version`, strategi, generator, mode |
-| `GET /api/search?q=&mode=&strategy=&k=` | sitasi hasil retrieval |
-| `POST /api/chat` | `{message, settings}` → satu pesan asisten dengan sitasi |
+| `GET /api/search?q=&mode=&strategy=&k=&types=&generation=&doc_id=&heading=` | sitasi hasil retrieval; filter metadata opsional |
+| `POST /api/chat` | `{message, settings}` → satu pesan asisten dengan sitasi; `settings.filter` opsional |
 
 Settings UI dipetakan ke mode: dense+bm25 = `hybrid`, salah satu = `dense` atau
 `bm25`, keduanya mati = `off` (tanpa retrieval, posisi B0).
+
+Filter metadata B3 dikirim eksplisit, bukan ditebak dari teks query:
+
+```bash
+pokerag-retrieve --config configs/retrieval.serve.yaml search \
+  "Which Fire-type from Generation I can learn Fly?" \
+  --mode hybrid --filter-type fire --filter-generation 1
+```
+
+API menerima `types`, `generation`, `doc_id`, dan `heading`; chat menerima
+`settings.filter` dengan bentuk yang sama. Query set untuk `pokerag-generate`
+juga boleh membawa field `filter` per baris, dan runner meneruskannya ke
+retrieval serta mencatatnya di manifest. UI belum menampilkan kontrol filter,
+jadi untuk sekarang pakai API/CLI. Rincian dan batasannya di ADR-0022.
 
 Untuk demo, API menjalankan B4 dengan Qwen **fp16**, sama seperti eksperimen.
 bge-m3 untuk query berjalan di CPU, reranker di GPU, sehingga total VRAM sekitar

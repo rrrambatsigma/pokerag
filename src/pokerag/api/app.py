@@ -22,6 +22,7 @@ from pokerag.api.models import (
     ChatRequest,
     ChatResponse,
     Citation,
+    FilterModel,
     HealthResponse,
     SearchResponse,
     mode_for,
@@ -31,6 +32,7 @@ from pokerag.llm.planner import plan_subqueries
 from pokerag.llm.stub import StubGenerator
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
+from pokerag.retrieval.filters import MetadataFilter
 from pokerag.retrieval.pipeline import Retriever
 from pokerag.retrieval.rerank import Reranker
 from pokerag.retrieval.types import Hit
@@ -44,7 +46,11 @@ class RetrieverLike(Protocol):
     index_version: str
 
     def search(
-        self, query: str, mode: str = "hybrid", top_k: int = 5
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int = 5,
+        filters: MetadataFilter | None = None,
     ) -> list[Hit]: ...
 
     def close(self) -> None: ...
@@ -128,6 +134,46 @@ def _check_mode(mode: str) -> str:
     return mode
 
 
+def _filter_from_model(model: FilterModel | None) -> MetadataFilter | None:
+    """Translate the HTTP filter shape into the retrieval type."""
+    if model is None:
+        return None
+    try:
+        filters = MetadataFilter(
+            types=tuple(model.types),
+            type_mode=model.typeMode,
+            generations=(model.generation,) if model.generation else (),
+            doc_ids=tuple(model.docIds),
+            heading_contains=model.heading,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return None if filters.is_empty else filters
+
+
+def _filter_from_query(
+    types: Sequence[str] | None,
+    generations: Sequence[int] | None,
+    doc_ids: Sequence[str] | None,
+    heading: str | None,
+) -> MetadataFilter | None:
+    try:
+        filters = MetadataFilter(
+            types=tuple(types or ()),
+            generations=tuple(generations or ()),
+            doc_ids=tuple(doc_ids or ()),
+            heading_contains=heading,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return None if filters.is_empty else filters
+
+
+def _search_kwargs(filters: MetadataFilter | None) -> dict:
+    """Do not pass an empty filter, so fake/test retrievers keep their old shape."""
+    return {"filters": filters} if filters is not None else {}
+
+
 def create_app(
     *,
     config_path: str | Path = DEFAULT_CONFIG,
@@ -185,26 +231,41 @@ def create_app(
         mode: str = "hybrid",
         strategy: str | None = None,
         k: int | None = Query(default=None, ge=1, le=50),
+        types: list[str] | None = Query(default=None),
+        generation: list[int] | None = Query(default=None),
+        doc_id: list[str] | None = Query(default=None),
+        heading: str | None = None,
     ) -> SearchResponse:
         _check_mode(mode)
         chosen = strategy or cfg.strategy
         retriever = pool.get(chosen)
+        filters = _filter_from_query(types, generation, doc_id, heading)
         if mode == "off":
             hits: list[Hit] = []
         else:
-            hits = retriever.search(q, mode=mode, top_k=k or cfg.top_k)
+            hits = retriever.search(
+                q,
+                mode=mode,
+                top_k=k or cfg.top_k,
+                **_search_kwargs(filters),
+            )
         citations = [
             _citation(index, hit, document_meta())
             for index, hit in enumerate(hits, start=1)
         ]
         return SearchResponse(
-            query=q, mode=mode, strategy=chosen, citations=citations
+            query=q,
+            mode=mode,
+            strategy=chosen,
+            citations=citations,
+            filters=filters.as_dict() if filters is not None else None,
         )
 
     @app.post("/api/chat", response_model=ChatResponse)
     def chat(request: ChatRequest) -> ChatResponse:
         mode = mode_for(request.settings)
         retriever = pool.get(request.settings.strategy)
+        filters = _filter_from_model(request.settings.filter)
         hits: list[Hit] = []
         if mode != "off":
             subqueries = (
@@ -216,7 +277,9 @@ def create_app(
             candidates: list[Hit] = []
             seen: set[str] = set()
             for subquery in subqueries:
-                for hit in retriever.search(subquery, mode=mode, top_k=candidate_k):
+                for hit in retriever.search(
+                    subquery, mode=mode, top_k=candidate_k, **_search_kwargs(filters)
+                ):
                     if hit.chunk_id not in seen:
                         seen.add(hit.chunk_id)
                         candidates.append(hit)

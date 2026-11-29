@@ -16,7 +16,14 @@ META = {
         dex=91,
         types=("water", "ice"),
         url="https://bulbapedia.bulbagarden.net/wiki/Cloyster",
-    )
+    ),
+    "d2": DocMeta(
+        doc_id="d2",
+        title="Charizard",
+        dex=6,
+        types=("fire", "flying"),
+        url="https://bulbapedia.bulbagarden.net/wiki/Charizard",
+    ),
 }
 
 
@@ -43,10 +50,18 @@ class FakeRetriever:
     def __init__(self, hits: list[Hit]) -> None:
         self.hits = hits
         self.calls: list[tuple[str, str, int]] = []
+        self.filters: list[object] = []
         self.closed = False
 
-    def search(self, query: str, mode: str = "hybrid", top_k: int = 5) -> list[Hit]:
+    def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int = 5,
+        filters=None,
+    ) -> list[Hit]:
         self.calls.append((query, mode, top_k))
+        self.filters.append(filters)
         return self.hits[:top_k]
 
     def close(self) -> None:
@@ -170,3 +185,56 @@ def test_chat_falls_back_to_top_source_when_model_omits_citations() -> None:
 
     message = response.json()["message"]
     assert message["citations"][0]["chunkId"] == "c1"
+
+
+def test_search_passes_metadata_filter() -> None:
+    http, retriever = client()
+    with http:
+        response = http.get(
+            "/api/search",
+            params=[
+                ("q", "which Charizard"),
+                ("types", "fire"),
+                ("generation", "1"),
+            ],
+        )
+
+    assert response.status_code == 200
+    filters = retriever.filters[-1]
+    assert filters is not None
+    assert filters.types == ("fire",)
+    assert filters.generations == (1,)
+    assert response.json()["filters"] == {"types": ["fire"], "generations": [1]}
+
+
+def test_search_rejects_unknown_metadata_type() -> None:
+    with client()[0] as http:
+        response = http.get(
+            "/api/search", params={"q": "x", "types": "not-a-pokemon-type"}
+        )
+
+    assert response.status_code == 400
+
+
+def test_chat_passes_metadata_filter_from_settings() -> None:
+    http, retriever = client()
+    with http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "which fire type",
+                "settings": {
+                    "dense": True,
+                    "bm25": True,
+                    "strategy": "heading",
+                    "topK": 3,
+                    "filter": {"types": ["fire"], "generation": 1},
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    filters = retriever.filters[-1]
+    assert filters is not None
+    assert filters.types == ("fire",)
+    assert filters.generations == (1,)
