@@ -15,6 +15,29 @@ ROOT = Path(__file__).resolve().parents[2]
 LADDER = ROOT / "configs" / "ladder.yaml"
 
 
+def test_b4_abstains_before_generation_when_evidence_is_insufficient(
+    tmp_path: Path,
+) -> None:
+    generator = FakeGenerator()
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=generator,
+        retriever=FakeRetriever(),
+        reranker=FakeReranker(),
+    )
+
+    prediction = json.loads(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert prediction["abstained"] is True
+    assert prediction["retrieval"]["retry_triggered"] is True
+    assert generator.calls == []
+
+
 def query_file(tmp_path: Path) -> Path:
     path = tmp_path / "queries.csv"
     path.write_text(

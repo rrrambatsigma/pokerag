@@ -41,6 +41,24 @@ def main(argv: list[str] | None = None) -> int:
         help="override verifier, dipakai untuk A3",
     )
     parser.add_argument(
+        "--sufficiency",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="aktifkan/matikan evidence sufficiency B4",
+    )
+    parser.add_argument(
+        "--retry",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="aktifkan/matikan retrieval retry B4",
+    )
+    parser.add_argument(
+        "--sufficiency-threshold",
+        type=float,
+        default=0.6,
+        help="ambang sufficiency B4 (0..1)",
+    )
+    parser.add_argument(
         "--load-in-4bit",
         action=argparse.BooleanOptionalAction,
         default=False,
@@ -66,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
         rerank=args.rerank,
         planner=args.planner,
         verifier=args.verifier,
+        sufficiency=args.sufficiency,
+        retry=args.retry,
+        sufficiency_threshold=args.sufficiency_threshold,
         load_in_4bit=args.load_in_4bit,
         reranker_device=args.reranker_device,
         out_root=args.out_root,

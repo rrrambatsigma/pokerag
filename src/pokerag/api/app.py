@@ -27,9 +27,10 @@ from pokerag.api.models import (
     SearchResponse,
     mode_for,
 )
-from pokerag.llm.base import Generator
+from pokerag.llm.base import Answer, Generator
 from pokerag.llm.planner import plan_subqueries
 from pokerag.llm.stub import StubGenerator
+from pokerag.retrieval.adaptive import retrieve_adaptive
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
 from pokerag.retrieval.filters import MetadataFilter
@@ -187,6 +188,9 @@ def create_app(
     temporal: bool = False,
     filter_enabled: bool = True,
     retrieval_enabled: bool = True,
+    sufficiency: bool = False,
+    retrieval_retry: bool = False,
+    sufficiency_threshold: float = 0.6,
 ) -> FastAPI:
     cfg = load_retrieval_config(Path(config_path))
     pool: RetrieverPool | MappingPool
@@ -212,6 +216,8 @@ def create_app(
     app.state.temporal = temporal
     app.state.filter_enabled = filter_enabled
     app.state.retrieval_enabled = retrieval_enabled
+    app.state.sufficiency = sufficiency
+    app.state.retrieval_retry = retrieval_retry
     app.state.doc_meta = meta
 
     def document_meta() -> Mapping[str, DocMeta]:
@@ -234,6 +240,8 @@ def create_app(
             tools=list(app.state.tools),
             temporal=bool(app.state.temporal),
             filter=bool(app.state.filter_enabled),
+            sufficiency=bool(app.state.sufficiency),
+            retry=bool(app.state.retrieval_retry),
         )
 
     @app.get("/api/search", response_model=SearchResponse)
@@ -285,6 +293,7 @@ def create_app(
             _filter_from_model(request.settings.filter) if filter_enabled else None
         )
         hits: list[Hit] = []
+        retrieval_trace = None
         if mode != "off":
             subqueries = (
                 plan_subqueries(request.message) if planner else [request.message]
@@ -292,22 +301,47 @@ def create_app(
             candidate_k = (
                 max(request.settings.topK, 20) if reranker is not None else request.settings.topK
             )
-            candidates: list[Hit] = []
-            seen: set[str] = set()
-            for subquery in subqueries:
-                for hit in retriever.search(
-                    subquery, mode=mode, top_k=candidate_k, **_search_kwargs(filters)
-                ):
-                    if hit.chunk_id not in seen:
-                        seen.add(hit.chunk_id)
-                        candidates.append(hit)
-            hits = (
-                reranker.rerank(request.message, candidates, request.settings.topK)
-                if reranker is not None
-                else candidates[: request.settings.topK]
-            )
+            if sufficiency:
+                adaptive = retrieve_adaptive(
+                    question=request.message,
+                    subqueries=subqueries,
+                    search=lambda subquery, top_k, **kwargs: retriever.search(
+                        subquery, mode=mode, top_k=top_k, **kwargs
+                    ),
+                    rerank=reranker.rerank if reranker is not None else None,
+                    top_k=request.settings.topK,
+                    candidate_k=candidate_k,
+                    threshold=sufficiency_threshold,
+                    max_retries=1 if retrieval_retry else 0,
+                    filters=filters,
+                )
+                hits = adaptive.hits
+                retrieval_trace = adaptive.as_dict()
+            else:
+                candidates: list[Hit] = []
+                seen: set[str] = set()
+                for subquery in subqueries:
+                    for hit in retriever.search(
+                        subquery, mode=mode, top_k=candidate_k, **_search_kwargs(filters)
+                    ):
+                        if hit.chunk_id not in seen:
+                            seen.add(hit.chunk_id)
+                            candidates.append(hit)
+                hits = (
+                    reranker.rerank(request.message, candidates, request.settings.topK)
+                    if reranker is not None
+                    else candidates[: request.settings.topK]
+                )
 
-        answer = gen.generate(request.message, hits)
+        last_attempt = (
+            (retrieval_trace or {}).get("sufficiency", [{}])[-1]
+            if retrieval_trace
+            else {}
+        )
+        if sufficiency and not last_attempt.get("sufficient", True):
+            answer = Answer(text="Not enough evidence in the corpus.", abstained=True)
+        else:
+            answer = gen.generate(request.message, hits)
         citations = (
             []
             if answer.abstained or not retrieval_enabled
@@ -327,6 +361,7 @@ def create_app(
             authorization=answer.authorization_summary,
             temporal=answer.temporal,
             verification=answer.verification,
+            retrieval=retrieval_trace,
             settings=request.settings,
             pending=False,
         )

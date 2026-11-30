@@ -139,6 +139,30 @@ def test_b2_has_no_metadata_filter() -> None:
     assert retriever.filters[-1] is None
 
 
+def test_b4_abstains_when_evidence_is_insufficient() -> None:
+    retriever = FakeRetriever([hit()])
+    app = create_app(
+        retrievers={"heading": retriever},
+        doc_meta=META,
+        variant_name="B4",
+        sufficiency=True,
+        retrieval_retry=True,
+    )
+    with TestClient(app) as http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "Which ability does Charizard have?",
+                "settings": {"dense": True, "bm25": True, "strategy": "heading", "topK": 3},
+            },
+        )
+
+    message = response.json()["message"]
+    assert message["text"] == "Not enough evidence in the corpus."
+    assert message["citations"] == []
+    assert message["retrieval"]["retry_triggered"] is True
+
+
 def test_search_returns_citations_with_metadata() -> None:
     with client()[0] as http:
         response = http.get("/api/search", params={"q": "type of Cloyster", "k": 1})

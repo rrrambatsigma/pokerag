@@ -60,6 +60,7 @@ class ChatMessage(BaseModel):
     authorization: dict | None = None
     temporal: dict | None = None
     verification: dict | None = None
+    retrieval: dict | None = None
     settings: SettingsModel
     pending: bool = False
 
@@ -93,6 +94,8 @@ class HealthResponse(BaseModel):
     tools: list[str] = Field(default_factory=list)
     temporal: bool = False
     filter: bool = True
+    sufficiency: bool = False
+    retry: bool = False
 
 
 def mode_for(settings: SettingsModel) -> str:
