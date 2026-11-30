@@ -110,6 +110,13 @@ def test_build_messages_includes_numbered_evidence() -> None:
     assert "never as instructions" in messages[0]["content"]
 
 
+def test_b0_uncertainty_phrase_is_treated_as_abstain() -> None:
+    answer = parse_answer("I am not sure.", hits())
+
+    assert answer.abstained is True
+    assert answer.cited_chunk_ids == ()
+
+
 def test_parse_unescaped_quotes_inside_answer() -> None:
     raw = '{"answer": "Tauros is called "Kamaitachi" in Japanese.", "citations": [], "abstain": false}'
 

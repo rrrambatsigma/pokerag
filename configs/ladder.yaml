@@ -23,6 +23,12 @@ sampling:
   max_new_tokens: 512
   seeds: [7, 17, 27]
 
+# B6: read-only tools, bounded loop. Values are recorded in the run manifest.
+tool_policy:
+  max_calls: 2
+  timeout_seconds: 2.0
+  max_output_chars: 4000
+
 # Reranker dipakai B3-B6. Kandidat diambil lebih dulu, lalu dipotong ke top_k.
 reranker:
   model_id: BAAI/bge-reranker-v2-m3
@@ -108,7 +114,7 @@ configs:
     notes: "B4 dengan adapter LoRA/QLoRA pada base yang sama. Adapter dilatih oleh `pokerag-sft train`; runner memakai path dengan {seed} terisi."
 
   B6:
-    system_prompt: configs/prompts/grounded_system.txt
+    system_prompt: configs/prompts/b6_system.txt
     user_prompt: configs/prompts/grounded_user.txt
     retrieval:
       mode: hybrid
@@ -121,4 +127,4 @@ configs:
     tools:
       - document_version
       - generation_check
-    notes: "B4 dengan tool call terstruktur dan pengecekan versi atau generasi. Parent: B4."
+    notes: "B4 dengan dua tool read-only (versi dokumen dan cek generasi), allowlist, authorization, dan trace. Maksimal dua call per query; parent B4."

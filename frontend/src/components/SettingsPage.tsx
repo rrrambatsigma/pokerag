@@ -1,10 +1,18 @@
 import { MODE_LABEL, modeFromSettings } from '../lib/mode';
 import { SNAPSHOT } from '../mock/data';
-import type { Settings, Strategy } from '../types';
-import { PixelChip, PixelStepper, PixelSwitch } from './ui';
+import type {
+  Generation,
+  HealthInfo,
+  MetadataFilter,
+  PokemonType,
+  Settings,
+  Strategy,
+} from '../types';
+import { PixelButton, PixelChip, PixelStepper, PixelSwitch } from './ui';
 
 interface SettingsPageProps {
   settings: Settings;
+  health?: HealthInfo | null;
   onChange: (patch: Partial<Settings>) => void;
 }
 
@@ -14,8 +22,54 @@ const STRATEGIES: { value: Strategy; label: string }[] = [
   { value: 'hierarchical', label: 'HIERARCHICAL' },
 ];
 
-export function SettingsPage({ settings, onChange }: SettingsPageProps) {
+const TYPES: PokemonType[] = [
+  'normal',
+  'fire',
+  'water',
+  'electric',
+  'grass',
+  'ice',
+  'fighting',
+  'poison',
+  'ground',
+  'flying',
+  'psychic',
+  'bug',
+  'rock',
+  'ghost',
+  'dragon',
+  'dark',
+  'steel',
+  'fairy',
+];
+
+const GENERATIONS: { value: Generation; label: string }[] = [
+  { value: 1, label: 'GEN I' },
+  { value: 2, label: 'GEN II' },
+  { value: 3, label: 'GEN III' },
+];
+
+export function SettingsPage({ settings, health, onChange }: SettingsPageProps) {
   const mode = modeFromSettings(settings);
+  const filter = settings.filter;
+  const filterEnabled = health?.filter ?? true;
+
+  const setFilter = (patch: Partial<MetadataFilter>) => {
+    const base: MetadataFilter = filter ?? { types: [], typeMode: 'any' };
+    const next: MetadataFilter = { ...base, ...patch };
+    const empty = next.types.length === 0 && !next.generation;
+    onChange({ filter: empty ? undefined : next });
+  };
+
+  const toggleType = (type: PokemonType) => {
+    const selected = filter?.types ?? [];
+    const types = selected.includes(type)
+      ? selected.filter((item) => item !== type)
+      : [...selected, type];
+    setFilter({ types });
+  };
+
+  const resetFilter = () => onChange({ filter: undefined });
 
   return (
     <div className="win settings-shell">
@@ -82,6 +136,67 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
             </div>
           </div>
         </div>
+
+        {filterEnabled && (
+          <div className="card orange">
+            <h3>FILTER METADATA</h3>
+            <div className="body">
+              <div className="sub">B3 · hanya hasil yang cocok</div>
+              <div className="chips filter-types" role="group" aria-label="Filter tipe">
+                {TYPES.map((type) => (
+                  <PixelChip
+                    key={type}
+                    active={filter?.types.includes(type) ?? false}
+                    onClick={() => toggleType(type)}
+                  >
+                    {type.toUpperCase()}
+                  </PixelChip>
+                ))}
+              </div>
+              <div className="row">
+                <span>Mode tipe</span>
+                <div className="chips" role="group" aria-label="Mode filter tipe">
+                  <PixelChip
+                    active={(filter?.typeMode ?? 'any') === 'any'}
+                    onClick={() => setFilter({ typeMode: 'any' })}
+                  >
+                    ANY
+                  </PixelChip>
+                  <PixelChip
+                    active={filter?.typeMode === 'all'}
+                    onClick={() => setFilter({ typeMode: 'all' })}
+                  >
+                    ALL
+                  </PixelChip>
+                </div>
+              </div>
+              <div className="row">
+                <span>Generasi</span>
+                <div className="chips" role="group" aria-label="Filter generasi">
+                  {GENERATIONS.map((generation) => (
+                    <PixelChip
+                      key={generation.value}
+                      active={filter?.generation === generation.value}
+                      onClick={() =>
+                        setFilter({
+                          generation:
+                            filter?.generation === generation.value
+                              ? undefined
+                              : generation.value,
+                        })
+                      }
+                    >
+                      {generation.label}
+                    </PixelChip>
+                  ))}
+                </div>
+              </div>
+              <PixelButton variant="blue" full onClick={resetFilter}>
+                RESET FILTER
+              </PixelButton>
+            </div>
+          </div>
+        )}
 
         <div className="card dark">
           <h3>DATA</h3>

@@ -10,7 +10,8 @@ import { SNAPSHOT } from './mock/data';
 import type { Citation, Tab } from './types';
 
 export default function App() {
-  const { state, newChat, selectChat, deleteChat, updateSettings, send } = useChatStore();
+  const { state, health, newChat, selectChat, deleteChat, updateSettings, send } =
+    useChatStore();
   const [tab, setTab] = useState<Tab>('chat');
   const [citation, setCitation] = useState<Citation | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -35,6 +36,7 @@ export default function App() {
         mode={mode}
         docs={SNAPSHOT.docs}
         tab={tab}
+        variant={health?.variant}
         onTab={setTab}
         onOpenHistory={() => setHistoryOpen(true)}
       />
@@ -60,6 +62,8 @@ export default function App() {
               conversation={active}
               mode={mode}
               settings={state.settings}
+              variant={health?.variant}
+              filter={health?.filter ? state.settings.filter : undefined}
               onSend={handleSend}
               onOpenCitation={setCitation}
             />
@@ -70,7 +74,11 @@ export default function App() {
             role="tabpanel"
             aria-label="Setelan"
           >
-            <SettingsPage settings={state.settings} onChange={updateSettings} />
+            <SettingsPage
+              settings={state.settings}
+              health={health}
+              onChange={updateSettings}
+            />
           </section>
         </main>
       </div>

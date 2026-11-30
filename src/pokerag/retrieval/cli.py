@@ -13,9 +13,12 @@ import json
 import sys
 from pathlib import Path
 
+from pokerag.llm.config import load_ladder
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.eval import evaluate, load_qrels, write_reports
+from pokerag.retrieval.filters import MetadataFilter
 from pokerag.retrieval.pipeline import Retriever
+from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.retrieval.types import MODES
 
 DEFAULT_CONFIG = "configs/retrieval.v2.yaml"
@@ -43,11 +46,15 @@ def _print_hits(hits, *, as_json: bool, header: str) -> None:
 def cmd_search(args) -> int:
     cfg = load_retrieval_config(Path(args.config))
     strategy = args.strategy or cfg.strategy
+    filters = _filter_from_args(args)
     with Retriever(cfg, strategy=strategy) as retriever:
-        hits = retriever.search(args.query, mode=args.mode, top_k=args.top)
+        hits = retriever.search(
+            args.query, mode=args.mode, top_k=args.top, filters=filters
+        )
+        filter_note = f" filter={filters.as_dict()}" if filters is not None else ""
         header = (
             f"mode={args.mode} strategy={strategy} collection={retriever.collection} "
-            f"index={retriever.index_version[:12]} · {len(hits)} hasil"
+            f"index={retriever.index_version[:12]} · {len(hits)} hasil{filter_note}"
         )
         _print_hits(hits, as_json=args.json, header=header)
     return 0
@@ -71,6 +78,25 @@ def _list(value: str) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _filter_from_args(args) -> MetadataFilter | None:
+    types = tuple(args.filter_type or ())
+    generations = tuple(args.filter_generation or ())
+    doc_ids = tuple(args.filter_doc or ())
+    heading = args.filter_heading
+    if not (types or generations or doc_ids or heading):
+        return None
+    try:
+        filters = MetadataFilter(
+            types=types,
+            generations=generations,
+            doc_ids=doc_ids,
+            heading_contains=heading,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+    return None if filters.is_empty else filters
+
+
 def cmd_eval(args) -> int:
     cfg = load_retrieval_config(Path(args.config))
     strategy = args.strategy or cfg.strategy
@@ -81,8 +107,36 @@ def cmd_eval(args) -> int:
         raise SystemExit(f"mode tidak dikenal: {unknown}; pilihan: {list(MODES)}")
 
     qrels = load_qrels(Path(args.qrels))
+    apply_filters = not args.no_filters
+    reranker = None
+    reranker_meta = None
+    if args.rerank:
+        ladder = load_ladder(Path(args.ladder))
+        ladder.require_pinned()
+        if ladder.reranker is None:
+            raise SystemExit("--rerank dipakai tetapi blok reranker tidak ada")
+        reranker = CrossEncoderReranker(ladder.reranker, device=args.rerank_device)
+        reranker_meta = {
+            "model": ladder.reranker.model_id,
+            "revision": ladder.reranker.revision,
+            "device": args.rerank_device,
+            "candidates": args.rerank_candidates,
+        }
+
     with Retriever(cfg, strategy=strategy) as retriever:
-        result = evaluate(retriever, qrels, modes=modes, ks=ks)
+        doc_meta = None
+        if apply_filters and any(qrel.filters is not None for qrel in qrels):
+            doc_meta = retriever.doc_meta
+        result = evaluate(
+            retriever,
+            qrels,
+            modes=modes,
+            ks=ks,
+            apply_filters=apply_filters,
+            doc_meta=doc_meta,
+            rerank=reranker.rerank if reranker is not None else None,
+            rerank_candidates=args.rerank_candidates,
+        )
         meta = {
             "qrels": str(args.qrels),
             "strategy": strategy,
@@ -94,6 +148,9 @@ def cmd_eval(args) -> int:
             "top_bm25": cfg.top_bm25,
             "weights": cfg.weights,
             "ks": result["ks"],
+            "filters_applied": apply_filters,
+            "rerank": reranker_meta,
+            "title": args.title,
         }
         write_reports(
             result,
@@ -106,8 +163,14 @@ def cmd_eval(args) -> int:
     columns = [f"{metric}@{k}" for metric in ("recall", "mrr", "ndcg") for k in result["ks"]]
     print("mode      " + " ".join(f"{column:>10s}" for column in columns))
     for mode, payload in result["modes"].items():
-        cells = " ".join(f"{payload['summary'][column]:10.3f}" for column in columns)
+        summary = payload["summary"]
+        cells = " ".join(f"{summary[column]:10.3f}" for column in columns)
         print(f"{mode:9s} {cells}")
+        if "filter_compliance" in summary:
+            print(
+                f"{'':9s} filter_compliance={summary['filter_compliance']:.3f} "
+                f"empty_rate={summary['empty_rate']:.3f}"
+            )
     print(f"json: {args.output}")
     if args.docs:
         print(f"tabel: {args.docs}")
@@ -125,6 +188,30 @@ def main(argv: list[str] | None = None) -> int:
     search.add_argument("--strategy", default=None)
     search.add_argument("--top", type=int, default=None)
     search.add_argument("--json", action="store_true", help="keluaran JSON lengkap")
+    search.add_argument(
+        "--filter-type",
+        action="append",
+        default=[],
+        help="filter tipe Pokémon; ulangi untuk beberapa tipe",
+    )
+    search.add_argument(
+        "--filter-generation",
+        action="append",
+        type=int,
+        default=[],
+        help="filter generasi 1-3; ulangi untuk beberapa generasi",
+    )
+    search.add_argument(
+        "--filter-doc",
+        action="append",
+        default=[],
+        help="filter doc_id eksplisit; ulangi bila perlu",
+    )
+    search.add_argument(
+        "--filter-heading",
+        default=None,
+        help="filter heading path yang mengandung teks ini",
+    )
 
     check = sub.add_parser("check")
     check.add_argument("--strategy", default=None)
@@ -134,6 +221,37 @@ def main(argv: list[str] | None = None) -> int:
     evaluate_parser.add_argument("--strategy", default=None)
     evaluate_parser.add_argument("--modes", default=None, help="mis. dense,bm25,hybrid")
     evaluate_parser.add_argument("--k", default=None, help="mis. 5,10")
+    evaluate_parser.add_argument(
+        "--no-filters",
+        action="store_true",
+        help="abaikan filter di qrels; dipakai untuk baseline A/B B3",
+    )
+    evaluate_parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="jalankan reranker B3 pada kandidat hybrid",
+    )
+    evaluate_parser.add_argument(
+        "--rerank-device",
+        default="cpu",
+        help="device reranker; cpu disarankan saat embedder memakai GPU 4 GB",
+    )
+    evaluate_parser.add_argument(
+        "--rerank-candidates",
+        type=int,
+        default=20,
+        help="jumlah kandidat yang masuk reranker",
+    )
+    evaluate_parser.add_argument(
+        "--ladder",
+        default="configs/ladder.yaml",
+        help="sumber konfigurasi reranker",
+    )
+    evaluate_parser.add_argument(
+        "--title",
+        default="B1 — Retrieval baseline",
+        help="judul tabel markdown",
+    )
     evaluate_parser.add_argument("--output", default="artifacts/reports/retrieval.json")
     evaluate_parser.add_argument(
         "--docs", default="docs/experiments/B1-retrieval.md", help="tabel markdown yang di-commit"

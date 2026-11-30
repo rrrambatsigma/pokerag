@@ -1,5 +1,11 @@
 import { useEffect, useRef } from 'react';
-import type { Citation, Conversation, Mode, Settings } from '../types';
+import type {
+  Citation,
+  Conversation,
+  MetadataFilter,
+  Mode,
+  Settings,
+} from '../types';
 import { MODE_LABEL, strategyLabel } from '../lib/mode';
 import { SUGGESTIONS } from '../mock/data';
 import { Composer } from './Composer';
@@ -9,14 +15,25 @@ interface ChatPaneProps {
   conversation: Conversation | null;
   mode: Mode;
   settings: Settings;
+  variant?: string;
+  filter?: MetadataFilter;
   onSend: (text: string) => void;
   onOpenCitation: (citation: Citation) => void;
+}
+
+function filterLabel(filter?: MetadataFilter): string {
+  if (!filter) return '';
+  const parts: string[] = [...filter.types];
+  if (filter.generation) parts.push(`Gen ${filter.generation}`);
+  return parts.join(' · ');
 }
 
 export function ChatPane({
   conversation,
   mode,
   settings,
+  variant,
+  filter,
   onSend,
   onOpenCitation,
 }: ChatPaneProps) {
@@ -34,9 +51,17 @@ export function ChatPane({
       <div className="win-title">
         <span>CHAT</span>
         <span>
+          {variant ? `${variant} · ` : ''}
           {MODE_LABEL[mode]} · {strategyLabel(settings.strategy)}
         </span>
       </div>
+
+      {filterLabel(filter) && (
+        <div className="filter-strip">
+          <span>FILTER</span>
+          <b>{filterLabel(filter)}</b>
+        </div>
+      )}
 
       <div className="messages" aria-live="polite">
         {messages.length === 0 ? (

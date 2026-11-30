@@ -8,7 +8,7 @@ inputs produced by the index stage.
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Mapping, Sequence
 
 from qdrant_client import QdrantClient
 
@@ -19,10 +19,18 @@ from pokerag.retrieval.checks import verify_bm25_alignment, verify_manifest, ver
 from pokerag.retrieval.config import RetrievalConfig
 from pokerag.retrieval.corpus import load_chunks
 from pokerag.retrieval.dense import DenseRetriever
+from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
+from pokerag.retrieval.filters import MetadataFilter
 from pokerag.retrieval.fuse import rrf
 from pokerag.retrieval.types import ChunkText, Hit, RawHit, MODES
 
 logger = get_logger("pokerag.retrieval.pipeline")
+
+# A post-filter can only keep candidates that retrieval already nominated, so
+# the pool is widened when metadata constraints are active. The value is
+# deliberately conservative: 100 candidates still fit a local Qdrant query and
+# give rare type/generation filters room to survive.
+FILTER_CANDIDATES = 100
 
 
 class Retriever:
@@ -36,6 +44,7 @@ class Retriever:
         embedder=None,
         client: QdrantClient | None = None,
         table: dict[str, ChunkText] | None = None,
+        doc_meta: Mapping[str, DocMeta] | None = None,
     ) -> None:
         self.cfg = cfg
         self.index = index_cfg or cfg.index_config()
@@ -45,10 +54,18 @@ class Retriever:
 
         self.manifest = verify_manifest(self.index, self.strategy)
         self.table = table if table is not None else load_chunks(self.index, self.strategy)
+        self._doc_meta = doc_meta
         self._dense = DenseRetriever(self.index, self.strategy, embedder=embedder, client=client)
         self._bm25: Bm25Retriever | None = None
         self._dense_checked = False
         self._bm25_checked = False
+
+    @property
+    def doc_meta(self) -> Mapping[str, DocMeta]:
+        """Document metadata, loaded only when a filter needs it."""
+        if self._doc_meta is None:
+            self._doc_meta = load_doc_meta(self.index)
+        return self._doc_meta
 
     # -- lazily opened retrievers -------------------------------------------
 
@@ -71,9 +88,18 @@ class Retriever:
     # -- query ---------------------------------------------------------------
 
     def search(
-        self, query: str, mode: str = "hybrid", top_k: int | None = None
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int | None = None,
+        filters: MetadataFilter | None = None,
     ) -> list[Hit]:
-        """Rank chunks for ``query``; ``mode`` is dense, bm25 or hybrid."""
+        """Rank chunks for ``query``; ``mode`` is dense, bm25 or hybrid.
+
+        ``filters`` is applied to the candidate lists before fusion/reranking.
+        An empty filter is a no-op, so callers can pass a query-level filter
+        without changing the unfiltered path.
+        """
         if not query.strip():
             raise ValueError("query kosong")
         if mode not in MODES:
@@ -82,18 +108,51 @@ class Retriever:
         if k < 1:
             raise ValueError("top_k harus >= 1")
 
+        active_filter = filters if filters is not None and not filters.is_empty else None
+        dense_depth = self.cfg.top_dense
+        bm25_depth = self.cfg.top_bm25
+        if active_filter is not None:
+            # A post-filter cannot recover a chunk retrieval never nominated.
+            # Widen both lists before filtering, but never ask for more rows
+            # than the snapshot contains.
+            requested = min(max(k * 4, FILTER_CANDIDATES), len(self.table))
+            requested = max(1, requested)
+            dense_depth = max(dense_depth, requested)
+            bm25_depth = max(bm25_depth, requested)
+
         dense_hits: list[RawHit] = []
         bm25_hits: list[RawHit] = []
         if mode in ("dense", "hybrid"):
-            dense_hits = self._dense_retriever().search(query, self.cfg.top_dense)
+            dense_hits = self._dense_retriever().search(query, dense_depth)
         if mode in ("bm25", "hybrid"):
-            bm25_hits = self._bm25_retriever().search(query, self.cfg.top_bm25)
+            bm25_hits = self._bm25_retriever().search(query, bm25_depth)
+
+        if active_filter is not None:
+            dense_hits = self._filter_raw(dense_hits, active_filter)
+            bm25_hits = self._filter_raw(bm25_hits, active_filter)
 
         if mode == "hybrid":
             return self._from_fusion(dense_hits, bm25_hits, k)
         if mode == "dense":
             return self._from_single(dense_hits, "dense", k)
         return self._from_single(bm25_hits, "bm25", k)
+
+    def _filter_raw(
+        self, hits: Sequence[RawHit], filters: MetadataFilter
+    ) -> list[RawHit]:
+        """Keep only candidates whose chunk metadata satisfies the filter."""
+        kept: list[RawHit] = []
+        for hit in hits:
+            chunk = self.table.get(hit.chunk_id)
+            if chunk is None:
+                raise RuntimeError(
+                    f"hasil retrieval memuat chunk_id {hit.chunk_id} yang tidak ada di parquet "
+                    f"`{self.strategy}`; index dan snapshot tidak sinkron"
+                )
+            meta = self.doc_meta.get(chunk.doc_id)
+            if filters.matches(chunk.doc_id, meta, chunk.heading_path):
+                kept.append(hit)
+        return kept
 
     def _from_single(self, hits: Sequence[RawHit], source: str, top_k: int) -> list[Hit]:
         return [

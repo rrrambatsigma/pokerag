@@ -48,6 +48,9 @@ def test_ladder_encodes_the_intended_layers() -> None:
     assert configs["B5"].adapter.path and "{seed}" in configs["B5"].adapter.path
     assert configs["B5"].adapter.reason
     assert configs["B6"].tools == ["document_version", "generation_check"]
+    assert configs["B6"].system_prompt.endswith("b6_system.txt")
+    assert ladder.tool_policy.max_calls == 2
+    assert ladder.tool_policy.max_output_chars == 4000
 
 
 def test_revision_is_pinned_for_runs() -> None:

@@ -2,7 +2,9 @@
 
 **Evidence-Grounded Pokémon Knowledge Assistant Using Hybrid and Adaptive Retrieval**
 
-Status: **tahap 3 — retrieval hybrid (dense + BM25)** plus UI demo (mock); generator LLM dan evaluasi generatif belum ada.
+Status: **ladder B0–B6** — retrieval hybrid, generator Qwen, B5 dataset/training,
+dan B6 tool read-only; UI/API tersedia. Hasil eksperimen final menunggu qrels test
+dan adjudikasi.
 
 ## Apa yang sudah ada
 
@@ -36,10 +38,11 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (54 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (248 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
-database, cache terikat identitas embedder, gate pemotongan chunk, serta uji
-retrieval: RRF, guard index basi, isolasi mode, dan metrik evaluasi).
+database, cache terikat identitas embedder, gate pemotongan chunk, uji
+retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, filter
+metadata B3, serta tool authorization dan loop B6).
 
 ## Bootstrap dari artefak beku
 
@@ -307,10 +310,10 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 | B0 | off | prompt polos, tanpa tool |
 | B1 | off | few-shot, constraint, skema output, policy abstain |
 | B2 | dense, fixed | RAG dasar, top-k |
-| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata |
+| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit; diuji pada 14 query dev (ADR-0022) |
 | B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
-| B5 | hybrid, fixed | adapter LoRA/QLoRA, **nonaktif** karena lisensi |
-| B6 | hybrid, fixed | tool call terstruktur, parent B4 |
+| B5 | hybrid, fixed | adapter LoRA/QLoRA dari data fakta (ADR-0020), dilatih per seed |
+| B6 | hybrid, fixed | agent tool read-only + authorization + temporal check + verified answer (ADR-0023/0024) |
 
 ```python
 from pokerag.llm.config import load_ladder
@@ -367,6 +370,29 @@ pokerag-generate --variant B4 --no-planner ...    # verifier saja
 Pada q0005 dan q0009, planner saja masih salah, sedangkan verifier saja
 memperbaiki keduanya dengan satu repair. Rinciannya di ADR-0018.
 
+B6 menambahkan dua tool read-only, `document_version` dan `generation_check`.
+Tool hanya bisa dipanggil dari allowlist, argumennya divalidasi, dan loop
+dibatasi dua panggilan per query. Jawaban final diverifikasi oleh verifier LLM
+dan checker temporal deterministik: klaim revisi/tanggal/generasi yang
+bertentangan dengan tool result memicu repair atau abstain. Jawaban untuk
+pertanyaan revisi/snapshot/generasi dirender dari tool result yang sukses,
+bukan diparafrase ulang oleh model. Trace tool, authorization, temporal, dan
+verification masuk ke `predictions.jsonl`, manifest, dan response API.
+
+```bash
+pokerag-generate --variant B6 --queries data/benchmark/tools/dev_tools.jsonl
+pokerag-api --variant B6 --port 8000
+
+# jalankan tool tanpa model, untuk audit
+pokerag-tools document_version --doc-id bulba:0002363
+pokerag-tools generation_check --entity Treecko --claimed-generation 3
+```
+
+Pada 15 query dev, B6 memilih tool 15/15, argumen 15/15, eksekusi 15/15,
+temporal match 14/15, dan jawaban benar 14/15 secara inspeksi manual. B4 tanpa
+tool hanya 8/15. Rincian dan batasannya di ADR-0023/0024 dan
+`docs/experiments/B6-tools.md`.
+
 Hasil prediksi bisa langsung dinilai:
 
 ```bash
@@ -391,11 +417,31 @@ cd frontend && npm run dev
 | Endpoint | Isi |
 |---|---|
 | `GET /api/health` | snapshot, `index_version`, strategi, generator, mode |
-| `GET /api/search?q=&mode=&strategy=&k=` | sitasi hasil retrieval |
-| `POST /api/chat` | `{message, settings}` → satu pesan asisten dengan sitasi |
+| `GET /api/search?q=&mode=&strategy=&k=&types=&generation=&doc_id=&heading=` | sitasi hasil retrieval; filter metadata opsional |
+| `POST /api/chat` | `{message, settings}` → satu pesan asisten dengan sitasi; `settings.filter` opsional |
 
 Settings UI dipetakan ke mode: dense+bm25 = `hybrid`, salah satu = `dense` atau
 `bm25`, keduanya mati = `off` (tanpa retrieval, posisi B0).
+
+Filter metadata B3 dikirim eksplisit, bukan ditebak dari teks query:
+
+```bash
+pokerag-retrieve --config configs/retrieval.serve.yaml search \
+  "Which Fire-type from Generation I can learn Fly?" \
+  --mode hybrid --filter-type fire --filter-generation 1
+```
+
+API menerima `types`, `generation`, `doc_id`, dan `heading`; chat menerima
+`settings.filter` dengan bentuk yang sama. Query set untuk `pokerag-generate`
+juga boleh membawa field `filter` per baris, dan runner meneruskannya ke
+retrieval serta mencatatnya di manifest. UI menyediakan kontrol filter tipe dan
+generasi; chat mengirimkannya sebagai `settings.filter`. Rincian dan batasannya
+di ADR-0022.
+
+Pada 14 query dev ber-filter, B3 hybrid/fixed + reranker menghasilkan MRR@5
+0,929 dan nDCG@5 0,947; filter on/off memberi ranking yang sama dengan
+`filter_compliance = 1,000` dan `empty_rate = 0,000`. Tabel lengkap dan
+sensitivity `heading` ada di `docs/experiments/B3-metadata-filter.md`.
 
 Untuk demo, API menjalankan B4 dengan Qwen **fp16**, sama seperti eksperimen.
 bge-m3 untuk query berjalan di CPU, reranker di GPU, sehingga total VRAM sekitar
@@ -420,7 +466,7 @@ Bulbasaur. Karena itu fp16 menjadi default; rinciannya di ADR-0019.
 ## UI demo — chat, sitasi, setelan
 
 `frontend/` berisi antarmuka React (Vite + TypeScript) bergaya panel GBA/Pokédex.
-UI ini masih memakai **data mock**; belum tersambung ke API retrieval.
+UI tersambung ke API; data mock hanya fallback saat API mati.
 
 ```bash
 cd frontend
@@ -432,15 +478,26 @@ npm run build    # tsc --noEmit && vite build
 | Bagian | Yang sudah ada |
 |---|---|
 | Chat | bubble pertanyaan/jawaban, indikator mengetik, saran pertanyaan saat kosong |
+| Varian | badge varian aktif dari `/api/health` (B3/B6/STUB) |
 | Sitasi | badge angka, kartu sumber dengan nomor dex + tipe, skor, panel entri lengkap + tautan Bulbapedia |
-| Setelan | toggle dense/BM25 (mode HYBRID/MAKNA/KATA KUNCI/MATI), strategi chunk, jumlah sumber |
+| B3 | filter tipe Pokémon, mode ANY/ALL, generasi I–III, reset |
+| B6 | badge tool, status temporal, status verifikasi, detail tool trace |
+| Setelan | toggle dense/BM25, strategi chunk, jumlah sumber |
 | Riwayat | daftar percakapan, pilih, hapus, chat baru; disimpan di `localStorage` |
 | Responsif | sidebar riwayat menjadi drawer di layar kecil |
 
-Jawaban mock ada di `frontend/src/mock/data.ts` (Charizard, Eevee, Zapdos,
-Venusaur). Kontrak API yang dituju ada di `frontend/README.md`; tipe `Citation`
-di `frontend/src/types.ts` sudah mengikuti payload retrieval (judul, dex, tipe,
-heading, kutipan, URL, skor).
+Mock ada di `frontend/src/mock/data.ts`; satu jawaban menyertakan tool trace B6
+untuk demo. Kontrak API ada di `frontend/README.md`.
+
+Untuk demo B3/B6, jalankan satu API per varian:
+
+```bash
+pokerag-api --variant B3 --load-in-4bit --reranker-device cpu
+pokerag-api --variant B6 --load-in-4bit --reranker-device cpu
+```
+
+Badge di UI mengikuti varian API yang sedang berjalan; ganti varian berarti
+restart API lalu reload halaman.
 
 ## Etika dan lisensi data
 
@@ -466,17 +523,19 @@ src/pokerag/core/          hashing, JSONL, logging
 src/pokerag/ingest/        select, fetch, clean, dedup, validate, freeze, cli
 src/pokerag/chunking/      fixed, heading, hierarchical, tokenizer, cli
 src/pokerag/index/         build, embedding cache, Qdrant, BM25, identitas, cli
-src/pokerag/retrieval/     dense, BM25, RRF, guard, pipeline, evaluasi, cli
-frontend/                  UI React (Vite): chat, sitasi, setelan, riwayat (mock)
-data/benchmark/qrels/      qrels dev (di-commit, dinilai di level dokumen)
-tests/unit/                offset, dedup, politeness, seleksi, lisensi, index, retrieval
+src/pokerag/retrieval/     dense, BM25, RRF, filter metadata, guard, pipeline, evaluasi, cli
+src/pokerag/llm/           Qwen, planner, verifier, agent tool B6, prompt
+src/pokerag/tools/         katalog dokumen, tool read-only, registry, authorization, cli
+frontend/                  UI React (Vite): chat, sitasi, setelan, riwayat; fallback mock
+data/benchmark/qrels/      qrels dev dan dev_filter (dinilai di level dokumen)
+data/benchmark/tools/      query dev untuk evaluasi tool B6
+tests/unit/                offset, dedup, politeness, seleksi, lisensi, index, retrieval, tools
 artifacts/corpus/<name>/   artefak (diabaikan git), hanya manifest yang di-commit
 docs/adr/                  keputusan teknis
-docs/experiments/          tabel A1 dan B1 (di-commit, hasil run)
+docs/experiments/          tabel A1, B1, B3, dan B6 (di-commit)
 docs/models/               identitas embedder (di-commit, hasil build)
 ```
 
 ## Keputusan yang masih terbuka
 
-* Sumber data untuk LoRA B5 (korpus ini NC, jadi tidak boleh dipakai untuk training).
 * Base generator B0–B5 (3B vs 1.5B) — memengaruhi seluruh rangkaian eksperimen.

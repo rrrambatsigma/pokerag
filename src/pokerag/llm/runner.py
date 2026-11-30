@@ -23,17 +23,22 @@ from pokerag.bench.manifest import (
 from pokerag.core.hashing import sha256_file
 from pokerag.core.jsonl import write_jsonl
 from pokerag.eval.qrels import load_queries
+from pokerag.llm.agent import AgenticGenerator
 from pokerag.llm.base import Answer, Generator
 from pokerag.llm.config import Ladder, load_ladder
 from pokerag.llm.planner import plan_subqueries
 from pokerag.llm.prompts import PromptSet, load_prompt_set
 from pokerag.llm.qwen import QwenGenerator
+from pokerag.llm.temporal import check_temporal
 from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
+from pokerag.retrieval.adaptive import retrieve_adaptive
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.pipeline import Retriever
 from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.retrieval.rerank import Reranker as RerankerLike
 from pokerag.retrieval.types import Hit
+from pokerag.tools.catalog import load_document_catalog
+from pokerag.tools.registry import build_registry
 
 DEFAULT_RETRIEVAL = "configs/retrieval.v2.yaml"
 
@@ -104,6 +109,11 @@ def run_variant(
     rerank: bool | None = None,
     planner: bool | None = None,
     verifier: bool | None = None,
+    sufficiency: bool | None = None,
+    retry: bool | None = None,
+    sufficiency_threshold: float = 0.6,
+    load_in_4bit: bool = False,
+    reranker_device: str | None = None,
     generator: Generator | None = None,
     retriever: RetrieverLike | None = None,
     reranker: RerankerLike | None = None,
@@ -133,6 +143,8 @@ def run_variant(
     uses_retrieval = effective_mode != "off"
     use_planner = variant.planner if planner is None else planner
     use_verifier = variant.verifier if verifier is None else verifier
+    use_sufficiency = variant.sufficiency if sufficiency is None else sufficiency
+    use_retry = use_sufficiency if retry is None else retry
     use_rerank = (variant.reranker if rerank is None else rerank) and uses_retrieval
     if use_rerank and ladder.reranker is None:
         raise ValueError("config memakai reranker tetapi blok reranker tidak ada")
@@ -147,7 +159,7 @@ def run_variant(
         retriever = Retriever(cfg, strategy=variant.retrieval.strategy)
         owns_retriever = True
     if use_rerank and reranker is None and ladder.reranker is not None:
-        reranker = CrossEncoderReranker(ladder.reranker, device=device)
+        reranker = CrossEncoderReranker(ladder.reranker, device=reranker_device)
 
     seed = ladder.sampling.seeds[run_index]
 
@@ -156,6 +168,9 @@ def run_variant(
     # per-query latency still includes both parts.
     hits_by_query: dict[str, list[Hit]] = {query.query_id: [] for query in ordered}
     retrieval_ms: dict[str, float] = {query.query_id: 0.0 for query in ordered}
+    retrieval_trace_by_query: dict[str, dict | None] = {
+        query.query_id: None for query in ordered
+    }
     index_version = "off"
 
     if uses_retrieval and retriever is not None:
@@ -169,20 +184,53 @@ def run_variant(
                 subqueries = (
                     plan_subqueries(query.text) if use_planner else [query.text]
                 )
-                candidates: list[Hit] = []
-                seen: set[str] = set()
-                for subquery in subqueries:
-                    for hit in retriever.search(
-                        subquery, mode=effective_mode, top_k=candidate_k
-                    ):
-                        if hit.chunk_id not in seen:
-                            seen.add(hit.chunk_id)
-                            candidates.append(hit)
-                hits_by_query[query.query_id] = (
-                    reranker.rerank(query.text, candidates, variant.retrieval.top_k)
-                    if use_rerank and reranker is not None
-                    else candidates[: variant.retrieval.top_k]
+                search_kwargs = (
+                    {"filters": query.filters} if query.filters is not None else {}
                 )
+
+                def search(subquery: str, top_k: int, **kwargs):
+                    return retriever.search(
+                        subquery, mode=effective_mode, top_k=top_k, **kwargs
+                    )
+
+                if use_sufficiency:
+                    adaptive = retrieve_adaptive(
+                        question=query.text,
+                        subqueries=subqueries,
+                        search=search,
+                        rerank=(
+                            reranker.rerank
+                            if use_rerank and reranker is not None
+                            else None
+                        ),
+                        top_k=variant.retrieval.top_k,
+                        candidate_k=candidate_k,
+                        threshold=sufficiency_threshold,
+                        max_retries=1 if use_retry else 0,
+                        filters=query.filters,
+                    )
+                    hits_by_query[query.query_id] = adaptive.hits
+                    retrieval_trace_by_query[query.query_id] = adaptive.as_dict()
+                else:
+                    candidates: list[Hit] = []
+                    seen: set[str] = set()
+                    for subquery in subqueries:
+                        for hit in retriever.search(
+                            subquery,
+                            mode=effective_mode,
+                            top_k=candidate_k,
+                            **search_kwargs,
+                        ):
+                            if hit.chunk_id not in seen:
+                                seen.add(hit.chunk_id)
+                                candidates.append(hit)
+                    hits_by_query[query.query_id] = (
+                        reranker.rerank(
+                            query.text, candidates, variant.retrieval.top_k
+                        )
+                        if use_rerank and reranker is not None
+                        else candidates[: variant.retrieval.top_k]
+                    )
                 retrieval_ms[query.query_id] = (time.perf_counter() - started) * 1000
         finally:
             if owns_retriever:
@@ -200,6 +248,7 @@ def run_variant(
             raise FileNotFoundError(f"adapter tidak ditemukan: {candidate}")
         adapter_path = str(candidate)
 
+    tool_registry = None
     if generator is None:
         base = QwenGenerator(
             ladder.base_model,
@@ -208,8 +257,24 @@ def run_variant(
             seed=seed,
             use_evidence=uses_retrieval,
             device=device,
+            load_in_4bit=load_in_4bit,
             adapter_path=adapter_path,
         )
+        answerer = base
+        if variant.tools:
+            catalog = load_document_catalog(cfg.index_config())
+            tool_registry = build_registry(
+                catalog,
+                variant.tools,
+                max_output_chars=ladder.tool_policy.max_output_chars,
+                timeout_seconds=ladder.tool_policy.timeout_seconds,
+            )
+            answerer = AgenticGenerator(
+                base,
+                tool_registry,
+                max_calls=ladder.tool_policy.max_calls,
+                temporal_checker=check_temporal,
+            )
         if use_verifier:
             if ladder.verifier is None:
                 raise ValueError("config memakai verifier tetapi blok verifier tidak ada")
@@ -223,21 +288,31 @@ def run_variant(
                 encoding="utf-8"
             )
             generator = VerifyingGenerator(
-                base,
+                answerer,
                 QwenVerifier(base, verifier_system, verifier_user),
                 system_prompt=base.system_text,
                 repair_template=repair_user,
                 max_repairs=ladder.verifier.max_repairs,
+                temporal_checker=check_temporal if variant.tools else None,
             )
         else:
-            generator = base
+            generator = answerer
 
     predictions: list[dict] = []
     records: list[RequestRecord] = []
     for query in ordered:
         hits = hits_by_query[query.query_id]
+        retrieval_trace = retrieval_trace_by_query[query.query_id]
         started = time.perf_counter()
-        answer = generator.generate(query.text, hits)
+        last_attempt = (
+            (retrieval_trace or {}).get("sufficiency", [{}])[-1]
+            if retrieval_trace
+            else {}
+        )
+        if use_sufficiency and not last_attempt.get("sufficient", True):
+            answer = Answer(text="Not enough evidence in the corpus.", abstained=True)
+        else:
+            answer = generator.generate(query.text, hits)
         generation_ms = (time.perf_counter() - started) * 1000
 
         predictions.append(
@@ -248,6 +323,12 @@ def run_variant(
                 "citations": _citation_payload(answer, hits),
                 "verified": answer.verified,
                 "repairs": answer.repairs,
+                "tool_trace": list(answer.tool_trace),
+                "tool_citations": list(answer.tool_citations),
+                "authorization_summary": answer.authorization_summary,
+                "temporal": answer.temporal,
+                "verification": answer.verification,
+                "retrieval": retrieval_trace,
             }
         )
         records.append(
@@ -292,6 +373,27 @@ def run_variant(
             "reranker_model": ladder.reranker.model_id if ladder.reranker else None,
             "reranker_revision": ladder.reranker.revision if ladder.reranker else None,
             "mode_override": mode,
+            "load_in_4bit": load_in_4bit,
+            "reranker_device": reranker_device,
+            "filters": {
+                query.query_id: query.filters.as_dict()
+                for query in ordered
+                if query.filters is not None
+            }
+            or None,
+            "tools": list(variant.tools),
+            "tool_policy": ladder.tool_policy.model_dump(),
+            "tool_schema_sha256": (
+                tool_registry.schema_sha256() if tool_registry is not None else None
+            ),
+            "temporal_policy": {
+                "enabled": bool(variant.tools),
+                "checker": "deterministic_v1",
+            },
+            "tool_trace_version": "v1",
+            "sufficiency": use_sufficiency,
+            "retrieval_retry": use_retry,
+            "sufficiency_threshold": sufficiency_threshold,
             "planner": use_planner,
             "verifier": use_verifier,
             "verifier_max_repairs": (

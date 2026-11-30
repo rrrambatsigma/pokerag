@@ -19,7 +19,12 @@ from pokerag.retrieval.types import Hit
 
 FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
 BRACKET = re.compile(r"\[(\d+)\]")
-NOT_ENOUGH = "not enough evidence"
+NOT_ENOUGH = (
+    "not enough evidence",
+    "i am not sure",
+    "i don't know",
+    "i do not know",
+)
 
 # Small models sometimes forget to escape quotes inside the answer string, which
 # makes json.loads fail. Pull the fields out with tolerant patterns instead of
@@ -106,7 +111,9 @@ def parse_answer(text: str, hits: Sequence[Hit]) -> Answer:
         answer, numbers, abstained = fields
         if not numbers:
             numbers = [int(match) for match in BRACKET.findall(answer)]
-        abstained = abstained or (NOT_ENOUGH in answer.lower() and not numbers)
+        abstained = abstained or (
+            any(phrase in answer.lower() for phrase in NOT_ENOUGH) and not numbers
+        )
         return Answer(
             text=answer,
             cited_chunk_ids=() if abstained else map_citations(numbers, hits),
@@ -115,7 +122,7 @@ def parse_answer(text: str, hits: Sequence[Hit]) -> Answer:
         )
 
     numbers = [int(match) for match in BRACKET.findall(cleaned)]
-    abstained = NOT_ENOUGH in cleaned.lower() and not numbers
+    abstained = any(phrase in cleaned.lower() for phrase in NOT_ENOUGH) and not numbers
     return Answer(
         text=cleaned,
         cited_chunk_ids=() if abstained else map_citations(numbers, hits),
@@ -209,6 +216,16 @@ class QwenGenerator:
     @property
     def system_text(self) -> str:
         return render_system(self._prompt_set)
+
+    @property
+    def prompt_set(self) -> PromptSet:
+        return self._prompt_set
+
+    def messages(self, question: str, evidence: Sequence[Hit]) -> list[dict[str, str]]:
+        """Chat messages for one question, including evidence when enabled."""
+        return build_messages(
+            self._prompt_set, question, evidence, use_evidence=self._use_evidence
+        )
 
     def complete(
         self,

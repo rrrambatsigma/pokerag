@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from pokerag.core.jsonl import read_jsonl, write_jsonl
+from pokerag.retrieval.filters import MetadataFilter
 
 POLICIES = ("single", "union", "intersection")
 
@@ -33,6 +34,7 @@ class QueryMeta:
     text: str
     slice: str = ""
     note: str = ""
+    filters: MetadataFilter | None = None
 
 
 @dataclass(frozen=True)
@@ -179,11 +181,19 @@ def load_queries(path: Path) -> dict[str, QueryMeta]:
             raise ValueError(f"{path}: baris tanpa query_id atau text")
         if query_id in queries:
             raise ValueError(f"{path}: query_id duplikat {query_id}")
+        filters_data = raw.get("filter")
+        if isinstance(filters_data, str):
+            filters_data = json.loads(filters_data) if filters_data.strip() else None
+        try:
+            filters = MetadataFilter.from_dict(filters_data) if filters_data else None
+        except ValueError as error:
+            raise ValueError(f"{path}: filter tidak valid di {query_id}: {error}") from error
         queries[query_id] = QueryMeta(
             query_id=query_id,
             text=text,
             slice=str(raw.get("slice") or ""),
             note=str(raw.get("note") or ""),
+            filters=filters,
         )
     if not queries:
         raise ValueError(f"{path}: query set kosong")

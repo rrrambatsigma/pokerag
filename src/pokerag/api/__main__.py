@@ -11,12 +11,17 @@ import argparse
 from pathlib import Path
 
 from pokerag.api.app import DEFAULT_CONFIG, create_app
+from pokerag.llm.agent import AgenticGenerator
 from pokerag.llm.config import load_ladder
 from pokerag.llm.prompts import load_prompt_set
 from pokerag.llm.qwen import QwenGenerator
+from pokerag.llm.temporal import check_temporal
 from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
 from pokerag.core.logging import get_logger
+from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.rerank import CrossEncoderReranker
+from pokerag.tools.catalog import load_document_catalog
+from pokerag.tools.registry import build_registry
 
 DEFAULT_LADDER = "configs/ladder.yaml"
 DEFAULT_SERVE_CONFIG = "configs/retrieval.serve.yaml"
@@ -57,6 +62,21 @@ def build_app(args: argparse.Namespace):
     )
 
     generator = base
+    if variant.tools:
+        index_cfg = load_retrieval_config(Path(args.config)).index_config()
+        catalog = load_document_catalog(index_cfg)
+        registry = build_registry(
+            catalog,
+            variant.tools,
+            max_output_chars=ladder.tool_policy.max_output_chars,
+            timeout_seconds=ladder.tool_policy.timeout_seconds,
+        )
+        generator = AgenticGenerator(
+            base,
+            registry,
+            max_calls=ladder.tool_policy.max_calls,
+            temporal_checker=check_temporal,
+        )
     if variant.verifier:
         if ladder.verifier is None:
             raise SystemExit("config memakai verifier tetapi blok verifier tidak ada")
@@ -66,14 +86,18 @@ def build_app(args: argparse.Namespace):
             (root / ladder.verifier.user_prompt).read_text(encoding="utf-8"),
         )
         generator = VerifyingGenerator(
-            base,
+            generator,
             verifier,
             system_prompt=base.system_text,
             repair_template=(root / ladder.verifier.repair_user_prompt).read_text(
                 encoding="utf-8"
             ),
             max_repairs=ladder.verifier.max_repairs,
+            temporal_checker=check_temporal if variant.tools else None,
         )
+
+    if variant.tools:
+        generator.name = "qwen-b6-verified"
 
     reranker = None
     if variant.reranker:
@@ -89,6 +113,13 @@ def build_app(args: argparse.Namespace):
         reranker=reranker,
         planner=variant.planner,
         variant_name=args.variant,
+        tools=variant.tools,
+        temporal=bool(variant.tools),
+        filter_enabled=args.variant in {"B3", "B4", "B5", "B6"},
+        retrieval_enabled=variant.retrieval.mode != "off",
+        sufficiency=variant.sufficiency,
+        retrieval_retry=variant.sufficiency,
+        sufficiency_threshold=0.6,
     )
 
     # Load bge-m3 before the first user request, otherwise the first chat waits
