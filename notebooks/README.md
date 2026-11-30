@@ -49,6 +49,26 @@ Notebook ini juga memanggil dua script:
   `runs-summary.csv` dan menandai run yang prediksinya tidak 100 atau dibuat
   dari working tree kotor.
 
+### Kebersihan working tree
+
+`tee` menulis `run-*.log` ke folder repo, sehingga `git status` menjadi kotor
+dan manifest mencatat `code_dirty: true`. Notebook menambahkan pola itu ke
+`.git/info/exclude` (hanya berlaku di sesi Colab, repo tidak berubah), jadi
+run berikutnya mencatat `code_dirty: false`. Kalau sel itu terlewat, hapus
+`run-*.log` sebelum menjalankan varian berikutnya.
+
+### Memindahkan hasil run ke laptop
+
+Zip dari Colab berisi prefix `runs/`, jadi **ekstrak di `artifacts/`**, bukan di
+`artifacts/runs/`:
+
+```
+artifacts/runs/B0-r00/...
+```
+
+Kalau diekstrak di `artifacts/runs/`, hasilnya menjadi
+`artifacts/runs/runs/B0-r00` dan `collect_runs.py` tidak menemukannya.
+
 ## Sumber query set — `data/tmp/queries.jsonl`
 
 Query set eksperimen diturunkan dari pool anotator yang dibekukan:
