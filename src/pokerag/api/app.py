@@ -250,7 +250,11 @@ def create_app(
         _check_mode(mode)
         chosen = strategy or cfg.strategy
         retriever = pool.get(chosen)
-        filters = _filter_from_query(types, generation, doc_id, heading)
+        filters = (
+            _filter_from_query(types, generation, doc_id, heading)
+            if filter_enabled
+            else None
+        )
         if mode == "off" or not retrieval_enabled:
             hits: list[Hit] = []
             mode = "off"
@@ -277,7 +281,9 @@ def create_app(
     def chat(request: ChatRequest) -> ChatResponse:
         mode = mode_for(request.settings) if retrieval_enabled else "off"
         retriever = pool.get(request.settings.strategy)
-        filters = _filter_from_model(request.settings.filter)
+        filters = (
+            _filter_from_model(request.settings.filter) if filter_enabled else None
+        )
         hits: list[Hit] = []
         if mode != "off":
             subqueries = (

@@ -115,7 +115,7 @@ def build_app(args: argparse.Namespace):
         variant_name=args.variant,
         tools=variant.tools,
         temporal=bool(variant.tools),
-        filter_enabled=variant.retrieval.mode != "off",
+        filter_enabled=args.variant in {"B3", "B4", "B5", "B6"},
         retrieval_enabled=variant.retrieval.mode != "off",
     )
 

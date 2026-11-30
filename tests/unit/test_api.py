@@ -110,6 +110,35 @@ def test_health_reports_b6_capabilities() -> None:
     assert payload["filter"] is True
 
 
+def test_b2_has_no_metadata_filter() -> None:
+    retriever = FakeRetriever([hit()])
+    app = create_app(
+        retrievers={"heading": retriever},
+        doc_meta=META,
+        variant_name="B2",
+        filter_enabled=False,
+    )
+    with TestClient(app) as http:
+        health = http.get("/api/health").json()
+        chat = http.post(
+            "/api/chat",
+            json={
+                "message": "which fire type",
+                "settings": {
+                    "dense": True,
+                    "bm25": False,
+                    "strategy": "heading",
+                    "topK": 3,
+                    "filter": {"types": ["fire"]},
+                },
+            },
+        )
+
+    assert health["filter"] is False
+    assert chat.status_code == 200
+    assert retriever.filters[-1] is None
+
+
 def test_search_returns_citations_with_metadata() -> None:
     with client()[0] as http:
         response = http.get("/api/search", params={"q": "type of Cloyster", "k": 1})

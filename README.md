@@ -38,7 +38,7 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (240 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (241 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
 database, cache terikat identitas embedder, gate pemotongan chunk, uji
 retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, filter
