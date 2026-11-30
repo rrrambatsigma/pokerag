@@ -183,6 +183,9 @@ def create_app(
     reranker: Reranker | None = None,
     planner: bool = False,
     variant_name: str | None = None,
+    tools: Sequence[str] = (),
+    temporal: bool = False,
+    filter_enabled: bool = True,
 ) -> FastAPI:
     cfg = load_retrieval_config(Path(config_path))
     pool: RetrieverPool | MappingPool
@@ -204,6 +207,9 @@ def create_app(
     app.state.reranker = reranker
     app.state.planner = planner
     app.state.variant = variant_name or "stub"
+    app.state.tools = list(tools)
+    app.state.temporal = temporal
+    app.state.filter_enabled = filter_enabled
     app.state.doc_meta = meta
 
     def document_meta() -> Mapping[str, DocMeta]:
@@ -223,6 +229,9 @@ def create_app(
             generator=gen.name,
             variant=app.state.variant,
             modes=list(MODES),
+            tools=list(app.state.tools),
+            temporal=bool(app.state.temporal),
+            filter=bool(app.state.filter_enabled),
         )
 
     @app.get("/api/search", response_model=SearchResponse)

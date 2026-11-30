@@ -96,6 +96,9 @@ def build_app(args: argparse.Namespace):
             temporal_checker=check_temporal if variant.tools else None,
         )
 
+    if variant.tools:
+        generator.name = "qwen-b6-verified"
+
     reranker = None
     if variant.reranker:
         if ladder.reranker is None:
@@ -110,6 +113,9 @@ def build_app(args: argparse.Namespace):
         reranker=reranker,
         planner=variant.planner,
         variant_name=args.variant,
+        tools=variant.tools,
+        temporal=bool(variant.tools),
+        filter_enabled=variant.retrieval.mode != "off",
     )
 
     # Load bge-m3 before the first user request, otherwise the first chat waits

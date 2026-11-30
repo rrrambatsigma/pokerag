@@ -38,7 +38,7 @@ pokerag-ingest validate
 pokerag-ingest freeze
 ```
 
-Tes: `pytest` (236 tes, termasuk invariant offset, uji politeness tanpa jaringan,
+Tes: `pytest` (237 tes, termasuk invariant offset, uji politeness tanpa jaringan,
 uji idempotensi fetch/clean/freeze, uji index: tiga koleksi dalam satu
 database, cache terikat identitas embedder, gate pemotongan chunk, uji
 retrieval: RRF, guard index basi, isolasi mode, metrik evaluasi, filter
@@ -434,8 +434,9 @@ pokerag-retrieve --config configs/retrieval.serve.yaml search \
 API menerima `types`, `generation`, `doc_id`, dan `heading`; chat menerima
 `settings.filter` dengan bentuk yang sama. Query set untuk `pokerag-generate`
 juga boleh membawa field `filter` per baris, dan runner meneruskannya ke
-retrieval serta mencatatnya di manifest. UI belum menampilkan kontrol filter,
-jadi untuk sekarang pakai API/CLI. Rincian dan batasannya di ADR-0022.
+retrieval serta mencatatnya di manifest. UI menyediakan kontrol filter tipe dan
+generasi; chat mengirimkannya sebagai `settings.filter`. Rincian dan batasannya
+di ADR-0022.
 
 Pada 14 query dev ber-filter, B3 hybrid/fixed + reranker menghasilkan MRR@5
 0,929 dan nDCG@5 0,947; filter on/off memberi ranking yang sama dengan
@@ -465,7 +466,7 @@ Bulbasaur. Karena itu fp16 menjadi default; rinciannya di ADR-0019.
 ## UI demo — chat, sitasi, setelan
 
 `frontend/` berisi antarmuka React (Vite + TypeScript) bergaya panel GBA/Pokédex.
-UI ini masih memakai **data mock**; belum tersambung ke API retrieval.
+UI tersambung ke API; data mock hanya fallback saat API mati.
 
 ```bash
 cd frontend
@@ -477,15 +478,26 @@ npm run build    # tsc --noEmit && vite build
 | Bagian | Yang sudah ada |
 |---|---|
 | Chat | bubble pertanyaan/jawaban, indikator mengetik, saran pertanyaan saat kosong |
+| Varian | badge varian aktif dari `/api/health` (B3/B6/STUB) |
 | Sitasi | badge angka, kartu sumber dengan nomor dex + tipe, skor, panel entri lengkap + tautan Bulbapedia |
-| Setelan | toggle dense/BM25 (mode HYBRID/MAKNA/KATA KUNCI/MATI), strategi chunk, jumlah sumber |
+| B3 | filter tipe Pokémon, mode ANY/ALL, generasi I–III, reset |
+| B6 | badge tool, status temporal, status verifikasi, detail tool trace |
+| Setelan | toggle dense/BM25, strategi chunk, jumlah sumber |
 | Riwayat | daftar percakapan, pilih, hapus, chat baru; disimpan di `localStorage` |
 | Responsif | sidebar riwayat menjadi drawer di layar kecil |
 
-Jawaban mock ada di `frontend/src/mock/data.ts` (Charizard, Eevee, Zapdos,
-Venusaur). Kontrak API yang dituju ada di `frontend/README.md`; tipe `Citation`
-di `frontend/src/types.ts` sudah mengikuti payload retrieval (judul, dex, tipe,
-heading, kutipan, URL, skor).
+Mock ada di `frontend/src/mock/data.ts`; satu jawaban menyertakan tool trace B6
+untuk demo. Kontrak API ada di `frontend/README.md`.
+
+Untuk demo B3/B6, jalankan satu API per varian:
+
+```bash
+pokerag-api --variant B3 --load-in-4bit --reranker-device cpu
+pokerag-api --variant B6 --load-in-4bit --reranker-device cpu
+```
+
+Badge di UI mengikuti varian API yang sedang berjalan; ganti varian berarti
+restart API lalu reload halaman.
 
 ## Etika dan lisensi data
 

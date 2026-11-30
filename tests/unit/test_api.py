@@ -87,6 +87,27 @@ def test_health_reports_index_and_generator() -> None:
     assert payload["index_version"] == "abc123"
     assert payload["generator"] == "stub"
     assert "off" in payload["modes"]
+    assert payload["tools"] == []
+    assert payload["temporal"] is False
+    assert payload["filter"] is True
+
+
+def test_health_reports_b6_capabilities() -> None:
+    app = create_app(
+        retrievers={"heading": FakeRetriever([hit()])},
+        doc_meta=META,
+        variant_name="B6",
+        tools=("document_version", "generation_check"),
+        temporal=True,
+        filter_enabled=True,
+    )
+    with TestClient(app) as http:
+        payload = http.get("/api/health").json()
+
+    assert payload["variant"] == "B6"
+    assert payload["tools"] == ["document_version", "generation_check"]
+    assert payload["temporal"] is True
+    assert payload["filter"] is True
 
 
 def test_search_returns_citations_with_metadata() -> None:

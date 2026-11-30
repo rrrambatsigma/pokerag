@@ -1,7 +1,7 @@
 # PokéRAG — Frontend
 
-Antarmuka chat bergaya panel GBA/Pokédex untuk tahap retrieval. Saat ini UI
-berjalan dengan **data mock**; belum tersambung ke API retrieval.
+Antarmuka chat bergaya panel GBA/Pokédex. UI tersambung ke API retrieval;
+data mock hanya dipakai sebagai fallback saat API mati.
 
 ## Menjalankan
 
@@ -22,35 +22,36 @@ npm run preview
 
 ## Yang sudah jalan
 
-- Chat dengan jawaban dan sitasi bertipe Pokédex (nomor dex, tipe, section, skor).
+- Chat dan sitasi dari API, dengan fallback mock jika API mati.
+- Badge varian aktif dari `/api/health` (`B3`, `B6`, `STUB`).
 - Panel sumber: klik badge sitasi atau kartu sumber untuk membuka entri lengkap
   beserta tautan ke Bulbapedia.
-- Riwayat percakapan dengan pencarian? Tidak — hanya daftar, pilih, hapus, dan
-  chat baru. Disimpan di `localStorage` (`pokerag.ui.v1`).
-- Setelan: toggle pencarian makna (dense) dan kata kunci (BM25), strategi
-  chunking, jumlah sumber. Mode turunan: `HYBRID`, `MAKNA`, `KATA KUNCI`,
-  `MATI`.
-- Setelan yang dipakai disimpan pada tiap jawaban asisten, sehingga asal sebuah
-  jawaban bisa ditelusuri.
+- Riwayat percakapan (daftar, pilih, hapus, chat baru), disimpan di
+  `localStorage` (`pokerag.ui.v1`).
+- Setelan: toggle dense/BM25, strategi chunking, jumlah sumber.
+- **B3:** filter metadata tipe Pokémon dan generasi; filter dikirim sebagai
+  `settings.filter`.
+- **B6:** badge tool (`document_version`, `generation_check`), status temporal
+  (`MATCH`/`MISMATCH`/`UNVERIFIED`), status verifikasi, dan detail tool trace.
+- Setelan yang dipakai disimpan pada tiap jawaban asisten.
 - Responsif: sidebar riwayat menjadi drawer di layar kecil.
 
-## Yang masih mock
+## Fallback mock
 
-- Jawaban dan sitasi berasal dari `src/mock/data.ts` (Charizard, Eevee, Zapdos,
-  Venusaur). Pertanyaan lain mengembalikan pesan bahwa topik itu belum tersedia.
-- Belum ada panggilan jaringan. Kontrak yang dituju:
+Jika API tidak tersedia, `useChatStore` memakai `src/mock/data.ts` untuk empat
+topik contoh. Mock juga menyertakan satu tool trace B6 agar tampilan bisa
+diperiksa tanpa model.
+
+Kontrak API yang dipakai:
 
 ```
-POST /api/search
-{ "query": "...", "dense": true, "bm25": true, "strategy": "heading", "top_k": 5 }
+GET /api/health -> { variant, tools, temporal, filter, ... }
 
-200 { "mode": "hybrid", "results": [Citation, ...] }
+POST /api/chat
+{ "message": "...", "settings": { ..., "filter": { "types": ["fire"], "generation": 1 } } }
+
+200 { "message": { text, citations, toolCalls, authorization, temporal, verification, ... } }
 ```
-
-Saat API siap, ganti `answerFor()` di `src/hooks/useChatStore.ts` dengan
-pemanggilan `fetch('/api/search')`; tipe `Citation` di `src/types.ts` sudah
-mencerminkan payload yang dibutuhkan (judul, dex, tipe, heading, kutipan, URL,
-skor).
 
 ## Struktur
 
@@ -58,7 +59,7 @@ skor).
 src/
   App.tsx                 layout, tab, modal
   components/             panel, chat, sitasi, setelan, komposer, primitives
-  hooks/useChatStore.ts   state percakapan + localStorage + jawaban mock
+  hooks/useChatStore.ts   state percakapan, health, localStorage, panggilan API
   lib/                    mode, format tanggal, penyimpanan, helper percakapan
   mock/data.ts            snapshot, sitasi contoh, seed riwayat
   styles.css              token warna, panel pixel, responsif

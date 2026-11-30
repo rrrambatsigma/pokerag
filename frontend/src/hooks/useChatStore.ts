@@ -1,16 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Citation, Message, Settings, UiState } from '../types';
+import type { Citation, HealthInfo, Message, Settings, UiState } from '../types';
 import { modeFromSettings } from '../lib/mode';
 import { emptyConversation, newId, titleFromText } from '../lib/conversations';
 import { loadState, saveState } from '../lib/storage';
 import { answerFor } from '../mock/data';
-import { askApi } from '../api/client';
+import { askApi, getHealth } from '../api/client';
 
 export function useChatStore() {
   const [state, setState] = useState<UiState>(() => loadState());
   useEffect(() => {
     saveState(state);
   }, [state]);
+
+  useEffect(() => {
+    let alive = true;
+    getHealth()
+      .then((health: HealthInfo) => {
+        if (alive) setState((prev) => ({ ...prev, health }));
+      })
+      .catch(() => {
+        if (alive) setState((prev) => ({ ...prev, health: null }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const newChat = useCallback(() => {
     const conversation = emptyConversation();
@@ -90,7 +104,14 @@ export function useChatStore() {
         ),
       }));
 
-      const replaceAssistant = (answer: { text: string; citations: Citation[] }) => {
+      const replaceAssistant = (answer: {
+        text: string;
+        citations: Citation[];
+        toolCalls?: Message['toolCalls'];
+        authorization?: Message['authorization'];
+        temporal?: Message['temporal'];
+        verification?: Message['verification'];
+      }) => {
         setState((prev) => ({
           ...prev,
           conversations: prev.conversations.map((conversation) =>
@@ -107,6 +128,10 @@ export function useChatStore() {
                           pending: false,
                           text: answer.text,
                           citations: answer.citations,
+                          toolCalls: answer.toolCalls,
+                          authorization: answer.authorization,
+                          temporal: answer.temporal,
+                          verification: answer.verification,
                         },
                   ),
                 },
@@ -124,7 +149,15 @@ export function useChatStore() {
     [state.activeId],
   );
 
-  return { state, newChat, selectChat, deleteChat, updateSettings, send };
+  return {
+    state,
+    health: state.health ?? null,
+    newChat,
+    selectChat,
+    deleteChat,
+    updateSettings,
+    send,
+  };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;

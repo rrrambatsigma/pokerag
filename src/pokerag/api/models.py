@@ -90,6 +90,9 @@ class HealthResponse(BaseModel):
     generator: str
     variant: str
     modes: list[str]
+    tools: list[str] = Field(default_factory=list)
+    temporal: bool = False
+    filter: bool = True
 
 
 def mode_for(settings: SettingsModel) -> str:
