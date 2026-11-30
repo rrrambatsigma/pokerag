@@ -186,6 +186,7 @@ def create_app(
     tools: Sequence[str] = (),
     temporal: bool = False,
     filter_enabled: bool = True,
+    retrieval_enabled: bool = True,
 ) -> FastAPI:
     cfg = load_retrieval_config(Path(config_path))
     pool: RetrieverPool | MappingPool
@@ -210,6 +211,7 @@ def create_app(
     app.state.tools = list(tools)
     app.state.temporal = temporal
     app.state.filter_enabled = filter_enabled
+    app.state.retrieval_enabled = retrieval_enabled
     app.state.doc_meta = meta
 
     def document_meta() -> Mapping[str, DocMeta]:
@@ -249,8 +251,9 @@ def create_app(
         chosen = strategy or cfg.strategy
         retriever = pool.get(chosen)
         filters = _filter_from_query(types, generation, doc_id, heading)
-        if mode == "off":
+        if mode == "off" or not retrieval_enabled:
             hits: list[Hit] = []
+            mode = "off"
         else:
             hits = retriever.search(
                 q,
@@ -272,7 +275,7 @@ def create_app(
 
     @app.post("/api/chat", response_model=ChatResponse)
     def chat(request: ChatRequest) -> ChatResponse:
-        mode = mode_for(request.settings)
+        mode = mode_for(request.settings) if retrieval_enabled else "off"
         retriever = pool.get(request.settings.strategy)
         filters = _filter_from_model(request.settings.filter)
         hits: list[Hit] = []
@@ -301,7 +304,7 @@ def create_app(
         answer = gen.generate(request.message, hits)
         citations = (
             []
-            if answer.abstained
+            if answer.abstained or not retrieval_enabled
             else _citations(
                 hits,
                 answer.cited_chunk_ids,

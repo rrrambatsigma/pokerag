@@ -63,7 +63,7 @@ export default function App() {
               mode={mode}
               settings={state.settings}
               variant={health?.variant}
-              filter={state.settings.filter}
+              filter={health?.filter ? state.settings.filter : undefined}
               onSend={handleSend}
               onOpenCitation={setCitation}
             />

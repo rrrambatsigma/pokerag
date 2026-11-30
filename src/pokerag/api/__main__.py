@@ -116,6 +116,7 @@ def build_app(args: argparse.Namespace):
         tools=variant.tools,
         temporal=bool(variant.tools),
         filter_enabled=variant.retrieval.mode != "off",
+        retrieval_enabled=variant.retrieval.mode != "off",
     )
 
     # Load bge-m3 before the first user request, otherwise the first chat waits

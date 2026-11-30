@@ -149,6 +149,30 @@ def test_chat_maps_settings_to_retrieval_mode() -> None:
     assert len(message["citations"]) == 1
 
 
+def test_b0_chat_does_not_retrieve_or_attach_citations() -> None:
+    retriever = FakeRetriever([hit()])
+    app = create_app(
+        retrievers={"heading": retriever},
+        doc_meta=META,
+        variant_name="B0",
+        retrieval_enabled=False,
+        filter_enabled=False,
+        generator=SilentGenerator(),
+    )
+    with TestClient(app) as http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "What type is Charizard?",
+                "settings": {"dense": True, "bm25": True, "strategy": "heading", "topK": 5},
+            },
+        )
+
+    message = response.json()["message"]
+    assert retriever.calls == []
+    assert message["citations"] == []
+
+
 def test_chat_off_abstains_without_retrieval() -> None:
     http, retriever = client()
     with http:

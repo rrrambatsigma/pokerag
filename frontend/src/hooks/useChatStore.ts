@@ -65,7 +65,10 @@ export function useChatStore() {
   const send = useCallback(
     async (text: string, settings: Settings) => {
       const trimmed = text.trim();
-      if (!trimmed || modeFromSettings(settings) === 'off') return;
+      const retrievalOff = modeFromSettings(settings) === 'off';
+      const allowsNoRetrieval =
+        state.health?.variant === 'B0' || state.health?.variant === 'B1';
+      if (!trimmed || (retrievalOff && !allowsNoRetrieval)) return;
 
       const conversationId = state.activeId;
       if (!conversationId) return;
@@ -146,7 +149,7 @@ export function useChatStore() {
         replaceAssistant(answerFor(trimmed));
       }
     },
-    [state.activeId],
+    [state.activeId, state.health?.variant],
   );
 
   return {
