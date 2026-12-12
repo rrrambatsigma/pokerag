@@ -392,6 +392,9 @@ Situs publik harus memakai impor manual atau Cloudflare Access. Jangan mengungga
 
 `npm run build:public` diverifikasi. `dist/data` hanya berisi `index.json`; tidak
 ada `answers/`, `pool.json`, `complex-pool.json`, atau `curator-review.json`.
+Sebagai lapisan kedua, `functions/data/_middleware.js` memblokir path payload
+privat di Cloudflare Pages edge. Verifikasi live: semua path tersebut
+mengembalikan 404, sedangkan `/data/index.json` tetap 200.
 
 ### Test
 
