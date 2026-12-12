@@ -388,6 +388,14 @@ Situs publik harus memakai impor manual atau Cloudflare Access. Jangan mengungga
   label Core dan tidak menetapkan ulang answerability Core.
 - `curator-review.json` masuk daftar berkas impor di panduan anotator.
 
+### Mode publik sementara
+
+Untuk round anotasi, tiga payload Qrels dipublikasikan sementara:
+`pool.json`, `complex-pool.json`, dan `curator-review.json`. Guard edge masih
+memblokir `/data/answers/*`. Sebelum rilis final: hapus tiga file pool dari
+repo, kembalikan `PRIVATE_PATHS` di `functions/data/_middleware.js`, push ulang,
+dan purge cache Cloudflare.
+
 ### Build publik
 
 `npm run build:public` diverifikasi. `dist/data` hanya berisi `index.json`; tidak
