@@ -1,22 +1,14 @@
-import { MODE_LABEL, modeFromSettings } from '../lib/mode';
+import { VARIANTS, variantDetail } from '../lib/mode';
 import { SNAPSHOT } from '../mock/data';
-import type { Settings, Strategy } from '../types';
-import { PixelChip, PixelStepper, PixelSwitch } from './ui';
+import type { Settings } from '../types';
+import { PixelChip } from './ui';
 
 interface SettingsPageProps {
   settings: Settings;
   onChange: (patch: Partial<Settings>) => void;
 }
 
-const STRATEGIES: { value: Strategy; label: string }[] = [
-  { value: 'fixed', label: 'FIXED' },
-  { value: 'heading', label: 'HEADING' },
-  { value: 'hierarchical', label: 'HIERARCHICAL' },
-];
-
 export function SettingsPage({ settings, onChange }: SettingsPageProps) {
-  const mode = modeFromSettings(settings);
-
   return (
     <div className="win settings-shell">
       <div className="win-title">
@@ -26,60 +18,29 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
 
       <div className="settings">
         <div className="card blue">
-          <h3>PENCARIAN</h3>
+          <h3>MODE EKSPERIMEN</h3>
           <div className="body">
-            <div className="row">
-              <span>
-                Makna teks
-                <span className="sub">dense · Qdrant</span>
-              </span>
-              <PixelSwitch
-                checked={settings.dense}
-                label="Pencarian makna teks"
-                onChange={(dense) => onChange({ dense })}
-              />
-            </div>
-            <div className="row">
-              <span>
-                Kata kunci
-                <span className="sub">BM25</span>
-              </span>
-              <PixelSwitch
-                checked={settings.bm25}
-                label="Pencarian kata kunci"
-                onChange={(bm25) => onChange({ bm25 })}
-              />
-            </div>
-            <div className="readout">
-              <span>MODE</span>
-              <b>{MODE_LABEL[mode]}</b>
-            </div>
-            {mode === 'off' && <div className="warn">Pilih minimal satu.</div>}
-          </div>
-        </div>
-
-        <div className="card green">
-          <h3>POTONGAN TEKS</h3>
-          <div className="body">
-            <div className="chips" role="group" aria-label="Strategi chunking">
-              {STRATEGIES.map((strategy) => (
+            <div className="chips" role="group" aria-label="Varian eksperimen">
+              {VARIANTS.map((variant) => (
                 <PixelChip
-                  key={strategy.value}
-                  active={settings.strategy === strategy.value}
-                  onClick={() => onChange({ strategy: strategy.value })}
+                  key={variant.value}
+                  active={settings.variant === variant.value}
+                  onClick={() => onChange({ variant: variant.value })}
                 >
-                  {strategy.label}
+                  {variant.label}
                 </PixelChip>
               ))}
             </div>
-            <div className="row">
-              <span>Jumlah sumber</span>
-              <PixelStepper
-                value={settings.topK}
-                label="Jumlah sumber"
-                onChange={(topK) => onChange({ topK })}
-              />
+            <div className="readout">
+              <span>VARIAN</span>
+              <b>{settings.variant}</b>
             </div>
+            <p className="sub" style={{ margin: '8px 0 0' }}>
+              {variantDetail(settings.variant)}
+            </p>
+            <p className="warn" style={{ marginTop: 8 }}>
+              Retrieval, chunking, dan top-K mengikuti preset varian ini.
+            </p>
           </div>
         </div>
 

@@ -39,6 +39,11 @@ class RerankerRef(Strict):
     candidates: int = 20
 
 
+class SufficiencyRef(Strict):
+    threshold: float = 0.6
+    retry_factor: int = 2
+
+
 class VerifierRef(Strict):
     system_prompt: str
     user_prompt: str
@@ -77,6 +82,7 @@ class Ladder(Strict):
     sampling: SamplingRef
     reranker: RerankerRef | None = None
     verifier: VerifierRef | None = None
+    sufficiency: SufficiencyRef | None = None
     configs: dict[str, Variant]
 
     def require_pinned(self) -> None:
@@ -162,6 +168,16 @@ def load_ladder(path: str | Path) -> Ladder:
                 problems.append(
                     f"{name}: reranker.candidates lebih kecil dari top_k"
                 )
+
+    uses_sufficiency = any(variant.sufficiency for variant in ladder.configs.values())
+    if uses_sufficiency:
+        if ladder.sufficiency is None:
+            problems.append("config memakai sufficiency tetapi blok sufficiency tidak ada")
+        else:
+            if not 0 < ladder.sufficiency.threshold < 1:
+                problems.append("sufficiency.threshold harus di antara 0 dan 1")
+            if ladder.sufficiency.retry_factor < 2:
+                problems.append("sufficiency.retry_factor minimal 2")
 
     uses_verifier = any(variant.verifier for variant in ladder.configs.values())
     if uses_verifier:

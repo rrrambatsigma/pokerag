@@ -24,7 +24,10 @@ export type Mode = 'hybrid' | 'dense' | 'bm25' | 'off';
 
 export type Tab = 'chat' | 'settings';
 
+export type Variant = 'B0' | 'B1' | 'B2' | 'B3' | 'B4';
+
 export interface Settings {
+  variant: Variant;
   dense: boolean;
   bm25: boolean;
   strategy: Strategy;

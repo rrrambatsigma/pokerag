@@ -87,3 +87,10 @@ def test_plain_prompt_has_no_evidence_placeholder() -> None:
 
     assert "What type is Pikachu?" in rendered
     assert "[1]" not in rendered
+
+
+def test_verifier_requires_attribute_binding() -> None:
+    text = (PROMPTS / "verify_system.txt").read_text(encoding="utf-8")
+
+    assert "another entity" in text
+    assert "same passage" in text

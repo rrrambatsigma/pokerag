@@ -9,6 +9,8 @@ import pytest
 
 from pokerag.llm.base import Answer
 from pokerag.llm.runner import run_variant
+from dataclasses import replace
+
 from pokerag.retrieval.types import Hit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -300,3 +302,79 @@ def test_b4_planner_retrieves_each_entity(tmp_path: Path) -> None:
     assert "What egg group is Treecko?" in queries
     assert "What egg group is Mudkip?" in queries
     assert manifest["extra"]["planner"] is True
+
+
+class SufficiencyRetriever(FakeRetriever):
+    def search(self, query: str, mode: str = "hybrid", top_k: int = 5) -> list[Hit]:
+        self.calls.append((query, mode, top_k))
+        count = 1 if top_k <= 20 else 3
+        return [replace(hit(), chunk_id=f"c{index}", rank=index + 1) for index in range(count)]
+
+
+class RetryReranker:
+    name = "fake-rerank"
+
+    def __init__(self, first: float, after_retry: float) -> None:
+        self.first = first
+        self.after_retry = after_retry
+        self.calls = 0
+
+    def rerank(self, query, hits, top_k):
+        self.calls += 1
+        score = self.first if self.calls == 1 else self.after_retry
+        return [replace(item, score=score, rank=index + 1, source="rerank") for index, item in enumerate(list(hits)[:top_k])]
+
+
+def test_b4_retries_retrieval_once_when_evidence_is_insufficient(tmp_path: Path) -> None:
+    retriever = SufficiencyRetriever()
+    reranker = RetryReranker(first=0.2, after_retry=0.9)
+
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        run_index=0,
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=retriever,
+        reranker=reranker,
+    )
+
+    predictions = [
+        json.loads(line)
+        for line in (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    assert predictions[0]["retried"] is True
+    assert predictions[0]["sufficiency"] == 0.9
+    assert predictions[0]["sufficiency_titles"] == ["cloyster"]
+    assert reranker.calls == 2
+    assert any(call[2] == 40 for call in retriever.calls)
+    assert manifest["extra"]["sufficiency_retried"] == 1
+    assert manifest["extra"]["sufficiency_threshold"] == 0.6
+
+
+def test_b4_does_not_retry_when_evidence_is_sufficient(tmp_path: Path) -> None:
+    retriever = SufficiencyRetriever()
+    reranker = RetryReranker(first=0.9, after_retry=0.9)
+
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        run_index=0,
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=retriever,
+        reranker=reranker,
+    )
+
+    predictions = [
+        json.loads(line)
+        for line in (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert predictions[0]["retried"] is False
+    assert reranker.calls == 1

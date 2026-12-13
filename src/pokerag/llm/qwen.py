@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Sequence
+from contextlib import contextmanager
 
 from pokerag.llm.base import Answer, Completion
 from pokerag.llm.config import ModelRef, SamplingRef
@@ -124,6 +126,32 @@ def parse_answer(text: str, hits: Sequence[Hit]) -> Answer:
     )
 
 
+class AdapterGate:
+    """Scope a shared PEFT model's adapter without racing other requests.
+
+    PEFT toggles adapter state on the shared model, so concurrent requests could
+    otherwise verify with an adapter or generate without one. Every access takes
+    the same lock; verification disables the adapter only inside that lock.
+    """
+
+    def __init__(self, model, enabled: bool) -> None:
+        self._model = model
+        self._enabled = enabled
+        self._lock = threading.RLock()
+
+    @contextmanager
+    def use(self, adapter: bool):
+        if not self._enabled:
+            yield
+            return
+        with self._lock:
+            if adapter:
+                yield
+            else:
+                with self._model.disable_adapter():
+                    yield
+
+
 def build_messages(
     prompt_set: PromptSet,
     question: str,
@@ -171,6 +199,7 @@ class QwenGenerator:
         self._seed = seed if seed is not None else sampling.seeds[0]
         self._use_evidence = use_evidence
         self._target = target
+        self._has_adapter = adapter_path is not None
 
         self._tokenizer = AutoTokenizer.from_pretrained(
             model.model_id, revision=model.revision
@@ -204,6 +233,7 @@ class QwenGenerator:
             except ImportError as error:  # pragma: no cover - depends on local install
                 raise RuntimeError("adapter needs peft: uv sync --extra gpu") from error
             self._model = PeftModel.from_pretrained(self._model, str(adapter_path))
+        self._adapter = AdapterGate(self._model, self._has_adapter)
         self._model.eval()
 
     @property
@@ -215,6 +245,7 @@ class QwenGenerator:
         messages: Sequence[dict[str, str]],
         *,
         max_new_tokens: int | None = None,
+        use_adapter: bool = True,
     ) -> Completion:
         """Run one chat completion and return the raw text plus token counts."""
         prompt = self._tokenizer.apply_chat_template(
@@ -224,15 +255,16 @@ class QwenGenerator:
 
         do_sample = self._sampling.temperature > 0
         self._torch.manual_seed(self._seed)
-        with self._torch.inference_mode():
-            output = self._model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens or self._sampling.max_new_tokens,
-                do_sample=do_sample,
-                temperature=self._sampling.temperature if do_sample else None,
-                top_p=self._sampling.top_p if do_sample else None,
-                pad_token_id=self._tokenizer.eos_token_id,
-            )
+        with self._adapter.use(use_adapter):
+            with self._torch.inference_mode():
+                output = self._model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens or self._sampling.max_new_tokens,
+                    do_sample=do_sample,
+                    temperature=self._sampling.temperature if do_sample else None,
+                    top_p=self._sampling.top_p if do_sample else None,
+                    pad_token_id=self._tokenizer.eos_token_id,
+                )
 
         prompt_tokens = int(inputs["input_ids"].shape[1])
         completion_tokens = int(output.shape[1]) - prompt_tokens

@@ -9,6 +9,7 @@ export const SNAPSHOT = {
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {
+  variant: 'B4',
   dense: true,
   bm25: true,
   strategy: 'heading',
@@ -139,7 +140,7 @@ export function answerFor(query: string): MockAnswer {
 
   return {
     text:
-      'Demo ini belum memiliki jawaban untuk pertanyaan tersebut. Coba tanyakan tentang Charizard, Eevee, Zapdos, atau Venusaur.',
+      'The corpus only covers Pokémon from Generations I–III, so it does not contain an answer to this question.',
     citations: [],
   };
 }

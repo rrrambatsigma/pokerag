@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Citation, Conversation, Mode, Settings } from '../types';
-import { MODE_LABEL, strategyLabel } from '../lib/mode';
+import { MODE_LABEL, variantDetail } from '../lib/mode';
 import { SUGGESTIONS } from '../mock/data';
 import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
@@ -22,7 +22,7 @@ export function ChatPane({
 }: ChatPaneProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const messages = conversation?.messages ?? [];
-  const disabled = mode === 'off';
+  const disabled = false;
   const lastMessage = messages[messages.length - 1];
 
   useEffect(() => {
@@ -33,8 +33,8 @@ export function ChatPane({
     <div className="win chat">
       <div className="win-title">
         <span>CHAT</span>
-        <span>
-          {MODE_LABEL[mode]} · {strategyLabel(settings.strategy)}
+        <span title={variantDetail(settings.variant)}>
+          {settings.variant} · {mode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[mode]}
         </span>
       </div>
 

@@ -1,3 +1,7 @@
+# SFT v1 (arsip)
+
+Dataset pilot v1. Untuk dataset baru, lihat `data/sft/v2/README.md`.
+
 # B5 supervised dataset
 
 Data training untuk adapter B5. Isinya **fakta**, bukan teks korpus.

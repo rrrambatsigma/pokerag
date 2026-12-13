@@ -45,6 +45,7 @@ class ExportRow:
     answerable: bool
     quote: str = ""
     slice: str = ""
+    level: int = 1
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ class GoldSpan:
     start: int
     end: int
     quote: str = ""
+    level: int = 1
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,7 @@ class GoldQuery:
                     "doc_id": doc.doc_id,
                     "spans": [[span.start, span.end] for span in doc.spans],
                     "quotes": [span.quote for span in doc.spans],
+                    "levels": [span.level for span in doc.spans],
                 }
                 for doc in self.gold
             ],
@@ -133,13 +136,20 @@ def read_export(path: Path, annotator: str | None = None) -> list[ExportRow]:
         else:
             start = end = None
 
-        relevance = int(raw.get("relevance") or (1 if doc_id else 0))
+        raw_level = raw.get("relevance_level")
+        if raw_level in (None, ""):
+            raw_level = raw.get("relevance")
+        if raw_level in (None, ""):
+            level = 1 if doc_id is not None else 0
+        else:
+            level = int(raw_level)
+        if level not in (0, 1, 2):
+            raise ValueError(f"{path}: {query_id} punya relevance_level tidak valid: {level}")
+
         if "answerable" in raw:
             answerable = _truthy(raw["answerable"])
         else:
-            answerable = relevance == 1 and doc_id is not None
-        if not answerable:
-            doc_id, start, end = None, None, None
+            answerable = level >= 1 and doc_id is not None
 
         rows.append(
             ExportRow(
@@ -148,9 +158,10 @@ def read_export(path: Path, annotator: str | None = None) -> list[ExportRow]:
                 doc_id=doc_id,
                 start=start,
                 end=end,
-                answerable=answerable and doc_id is not None,
+                answerable=answerable,
                 quote=str(raw.get("quote") or ""),
                 slice=str(raw.get("slice") or ""),
+                level=level,
             )
         )
     return rows
@@ -229,23 +240,23 @@ def _query_slice(per_annotator: dict[str, list[ExportRow]], names: Sequence[str]
 
 
 def _spans_for(rows: Sequence[ExportRow]) -> list[GoldSpan]:
-    seen: set[tuple[int, int]] = set()
-    spans: list[GoldSpan] = []
+    best: dict[tuple[int, int], GoldSpan] = {}
     for row in rows:
         if row.doc_id is None or row.start is None or row.end is None:
             continue
-        key = (row.start, row.end)
-        if key in seen:
+        if row.level < 1:
             continue
-        seen.add(key)
-        spans.append(GoldSpan(row.start, row.end, row.quote))
-    return sorted(spans, key=lambda span: (span.start, span.end))
+        key = (row.start, row.end)
+        current = best.get(key)
+        if current is None or row.level > current.level:
+            best[key] = GoldSpan(row.start, row.end, row.quote, row.level)
+    return sorted(best.values(), key=lambda span: (span.start, span.end))
 
 
 def _docs_by_annotator(rows: Sequence[ExportRow]) -> dict[str, dict[str, list[ExportRow]]]:
     grouped: dict[str, dict[str, list[ExportRow]]] = {}
     for row in rows:
-        if row.doc_id is None:
+        if row.doc_id is None or row.level < 1:
             continue
         grouped.setdefault(row.annotator, {}).setdefault(row.doc_id, []).append(row)
     return grouped
@@ -290,9 +301,15 @@ def build_gold(
         per_annotator = {
             name: [row for row in rows if row.annotator == name] for name in names
         }
-        flags = {
-            name: any(row.answerable for row in per_annotator[name]) for name in names
-        }
+        flags: dict[str, bool] = {}
+        for name in names:
+            summary_rows = [row for row in per_annotator[name] if row.doc_id is None]
+            if summary_rows:
+                flags[name] = any(row.answerable for row in summary_rows)
+            else:
+                flags[name] = any(
+                    row.answerable and row.level >= 1 for row in per_annotator[name]
+                )
 
         if policy == "single":
             answerable = flags[names[0]]
@@ -382,8 +399,11 @@ def load_gold(path: Path) -> list[GoldQuery]:
                     GoldDoc(
                         doc_id=str(doc["doc_id"]),
                         spans=tuple(
-                            GoldSpan(int(start), int(end))
-                            for start, end in doc.get("spans", [])
+                            GoldSpan(int(start), int(end), level=int(level))
+                            for (start, end), level in zip(
+                                doc.get("spans", []),
+                                doc.get("levels", [1] * len(doc.get("spans", []))),
+                            )
                         ),
                     )
                     for doc in raw.get("gold", [])

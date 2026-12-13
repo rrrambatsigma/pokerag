@@ -29,11 +29,13 @@ def test_ladder_encodes_the_intended_layers() -> None:
     assert configs["B1"].retrieval.mode == "off"
     assert configs["B1"].fewshot is not None
     assert configs["B2"].retrieval.mode == "dense"
-    assert configs["B2"].retrieval.strategy == "fixed"
+    assert configs["B2"].retrieval.strategy == "heading"
     assert not configs["B2"].reranker
 
     assert configs["B3"].retrieval.mode == "hybrid"
     assert configs["B3"].reranker and not configs["B3"].planner
+    for name in ("B2", "B3", "B4", "B5", "B6"):
+        assert configs[name].retrieval.strategy == "heading"
     assert ladder.reranker is not None
     assert ladder.reranker.model_id == "BAAI/bge-reranker-v2-m3"
     assert ladder.reranker.candidates == 20

@@ -14,7 +14,7 @@ from pokerag.api.app import DEFAULT_CONFIG, create_app
 from pokerag.llm.config import load_ladder
 from pokerag.llm.prompts import load_prompt_set
 from pokerag.llm.qwen import QwenGenerator
-from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
+from pokerag.api.engine import VariantEngine
 from pokerag.core.logging import get_logger
 from pokerag.retrieval.rerank import CrossEncoderReranker
 
@@ -31,72 +31,48 @@ def build_app(args: argparse.Namespace):
     ladder.require_pinned()
     if args.variant not in ladder.configs:
         raise SystemExit(f"variant tidak dikenal: {args.variant}")
-    variant = ladder.configs[args.variant]
     root = Path(args.ladder).resolve().parent.parent
-
     prompts = load_prompt_set(
-        root / variant.system_prompt,
-        root / variant.user_prompt,
-        root / variant.fewshot if variant.fewshot else None,
+        root / ladder.configs["B4"].system_prompt,
+        root / ladder.configs["B4"].user_prompt,
     )
-    adapter_path: str | None = None
-    if variant.adapter.enabled and variant.adapter.path:
-        candidate = (root / variant.adapter.path.format(seed=ladder.sampling.seeds[0])).resolve()
-        if not candidate.exists():
-            raise SystemExit(f"adapter tidak ditemukan: {candidate}")
-        adapter_path = str(candidate)
-
     base = QwenGenerator(
         ladder.base_model,
         ladder.sampling,
         prompts,
-        use_evidence=variant.retrieval.mode != "off",
+        use_evidence=False,
         device=args.device,
         load_in_4bit=args.load_in_4bit,
-        adapter_path=adapter_path,
     )
 
-    generator = base
-    if variant.verifier:
-        if ladder.verifier is None:
-            raise SystemExit("config memakai verifier tetapi blok verifier tidak ada")
-        verifier = QwenVerifier(
-            base,
-            (root / ladder.verifier.system_prompt).read_text(encoding="utf-8"),
-            (root / ladder.verifier.user_prompt).read_text(encoding="utf-8"),
-        )
-        generator = VerifyingGenerator(
-            base,
-            verifier,
-            system_prompt=base.system_text,
-            repair_template=(root / ladder.verifier.repair_user_prompt).read_text(
-                encoding="utf-8"
-            ),
-            max_repairs=ladder.verifier.max_repairs,
-        )
-
     reranker = None
-    if variant.reranker:
-        if ladder.reranker is None:
-            raise SystemExit("config memakai reranker tetapi blok reranker tidak ada")
+    if ladder.reranker is not None and any(
+        ladder.configs[name].reranker for name in ("B3", "B4")
+    ):
         reranker = CrossEncoderReranker(
             ladder.reranker, device=args.reranker_device or "cuda"
         )
 
     app = create_app(
         config_path=args.config,
-        generator=generator,
-        reranker=reranker,
-        planner=variant.planner,
-        variant_name=args.variant,
+        variant_name="B0-B4",
+        variant_engine=None,
     )
+    engine = VariantEngine(
+        ladder=ladder,
+        root=root,
+        base=base,
+        retriever_for=app.state.pool.get,
+        reranker=reranker,
+    )
+    engine.set_snapshot(app.state.cfg.index_config().snapshot_dir)
+    app.state.variant_engine = engine
+    app.state.reranker = reranker
 
-    # Load bge-m3 before the first user request, otherwise the first chat waits
-    # ~30 s while the embedder is materialised.
-    if variant.retrieval.mode != "off":
-        retriever = app.state.pool.get(app.state.cfg.strategy)
-        retriever.search("warmup", mode=variant.retrieval.mode, top_k=1)
-        LOGGER.info("retrieval warmup selesai")
+    # Warm the fixed index used by B2-B4 so the first chat does not pay for it.
+    retriever = app.state.pool.get(ladder.configs["B4"].retrieval.strategy)
+    retriever.search("warmup", mode=ladder.configs["B4"].retrieval.mode, top_k=1)
+    LOGGER.info("retrieval warmup selesai")
     return app
 
 

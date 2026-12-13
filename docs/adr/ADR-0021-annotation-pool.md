@@ -56,18 +56,18 @@ panjangnya 2.048 karakter, sehingga membaca satu label jauh lebih berat.
 Hierarchical ditolak karena child-nya paling terfragmentasi dan keunggulan
 parent context belum dipakai pipeline generation.
 
-## Penyimpangan yang harus dipertahankan di laporan
+## Penyelarasan dengan tangga (2026-11-24)
 
-Benchmark memakai heading, sedangkan B2-B5 tetap memakai fixed sesuai spek.
+Semula tangga B2-B5 memakai `fixed`, sehingga unit anotasi dan unit eksperimen
+berbeda. Setelah audit, B2-B6 dipindahkan ke `heading` (lihat adendum
+ADR-0005). Sekarang pool anotasi, serving, dan tangga memakai unit yang sama.
+
 Konsekuensinya:
 
-- Metrik retrieval A2 dihitung pada unit heading.
-- Metrik generasi B2-B5 memakai sitasi berbasis span karakter, jadi perbedaan
-  unit chunk tidak merusak pencocokan sitasi.
+- Metrik retrieval A2 dan metrik generasi B2-B6 dihitung pada chunk heading.
 - Untuk A1, label heading diproyeksikan ke fixed dan hierarchical lewat irisan
   span, dan proyeksi ini lossy. Batasan harus disebut.
-- Kalau A1 menunjukkan heading lebih baik, ADR-0005 sudah menetapkan jalannya:
-  B2-B6 dijalankan ulang dengan heading dan dilaporkan sebagai sistem v2.
+- Run B2-B6 berbasis fixed yang lama tidak sebanding dan harus dijalankan ulang.
 
 ## Angka
 

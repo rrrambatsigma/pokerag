@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Citation, Message, Settings, UiState } from '../types';
-import { modeFromSettings } from '../lib/mode';
 import { emptyConversation, newId, titleFromText } from '../lib/conversations';
 import { loadState, saveState } from '../lib/storage';
 import { answerFor } from '../mock/data';
@@ -51,7 +50,7 @@ export function useChatStore() {
   const send = useCallback(
     async (text: string, settings: Settings) => {
       const trimmed = text.trim();
-      if (!trimmed || modeFromSettings(settings) === 'off') return;
+      if (!trimmed) return;
 
       const conversationId = state.activeId;
       if (!conversationId) return;

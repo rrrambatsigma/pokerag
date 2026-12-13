@@ -170,3 +170,44 @@ def test_chat_falls_back_to_top_source_when_model_omits_citations() -> None:
 
     message = response.json()["message"]
     assert message["citations"][0]["chunkId"] == "c1"
+
+
+class FakeEngine:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def answer(self, variant: str, question: str):
+        self.calls.append((variant, question))
+        return (
+            Answer(
+                text=f"answer from {variant}",
+                cited_chunk_ids=("c1",),
+                abstained=False,
+                prompt_tokens=10,
+                completion_tokens=5,
+            ),
+            [hit()],
+        )
+
+
+def test_chat_passes_the_selected_variant_to_the_engine() -> None:
+    engine = FakeEngine()
+    retriever = FakeRetriever([hit()])
+    app = create_app(
+        retrievers={"fixed": retriever, "heading": retriever},
+        doc_meta=META,
+        variant_engine=engine,
+    )
+    with TestClient(app) as http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "What type is Cloyster?",
+                "settings": {"variant": "B2", "dense": True, "bm25": True, "strategy": "fixed", "topK": 5},
+            },
+        )
+
+    assert response.status_code == 200
+    assert engine.calls == [("B2", "What type is Cloyster?")]
+    assert response.json()["message"]["variant"] == "B2"
+    assert response.json()["message"]["text"] == "answer from B2"
