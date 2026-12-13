@@ -464,6 +464,37 @@ menulis peringatan di konsol. Proxy Vite bisa diarahkan lewat
 Catatan: 4-bit pernah dicoba dan membuat model menukar Charmander dengan
 Bulbasaur. Karena itu fp16 menjadi default; rinciannya di ADR-0019.
 
+## Docker Compose — Qdrant Server
+
+Tiga service: Qdrant Server, backend GPU, dan frontend Nginx. Panduan lengkap di
+`docs/deployment.md`.
+
+```bash
+cp .env.example .env
+docker compose build
+docker compose up -d qdrant
+docker compose run --rm backend python scripts/migrate_qdrant.py \
+  --config configs/index.serve.yaml --url http://qdrant:6333 --force-staging
+docker compose run --rm backend python scripts/check_qdrant_parity.py \
+  --config configs/index.serve.yaml --url http://qdrant:6333
+docker compose up -d
+```
+
+Frontend `http://127.0.0.1:8080`, API `http://127.0.0.1:8000`. Backend saja:
+`docker compose up -d backend`. Override CPU:
+`docker compose -f compose.yaml -f compose.cpu.yaml up -d backend`.
+
+Default Compose masih memakai retrieval embedded sampai parity Qdrant Server
+disetujui. Untuk mengaktifkan server, set `POKERAG_CONFIG` ke
+`configs/retrieval.qdrant.yaml` setelah `scripts/check_qdrant_parity.py` lulus.
+
+Jupyter tetap native:
+
+```bash
+uv sync --extra notebook --extra gpu
+uv run jupyter lab
+```
+
 ## UI demo — chat, sitasi, setelan
 
 `frontend/` berisi antarmuka React (Vite + TypeScript) bergaya panel GBA/Pokédex.
