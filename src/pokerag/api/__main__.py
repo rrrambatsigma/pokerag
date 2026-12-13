@@ -2,8 +2,10 @@
 
 The default serves B4 with a 4-bit Qwen generator, so bge-m3, the reranker and
 the generator fit together in 6 GB. ``--no-generator`` keeps the stub path for
-UI work without a GPU. B0-B4 share one model through ``VariantEngine``; B5-B6
-use a single pinned variant with adapter or tool support.
+UI work without a GPU. B0-B4 and B6 share one model through ``VariantEngine``
+and can be switched per request; B5 always runs as one pinned SFT variant with
+its adapter. Pass ``--pinned`` to serve exactly one variant (B6 included)
+without the dynamic engine, matching the pre-inspector behavior.
 """
 
 from __future__ import annotations
@@ -116,7 +118,7 @@ def build_app(args: argparse.Namespace):
         ),
     )
 
-    if args.variant in DEMO_VARIANTS:
+    if args.variant in DEMO_VARIANTS and not args.pinned:
         engine = VariantEngine(
             ladder=ladder,
             root=root,
@@ -147,6 +149,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", default=DEFAULT_SERVE_CONFIG)
     parser.add_argument("--ladder", default=DEFAULT_LADDER)
     parser.add_argument("--variant", default="B4", help="B0 sampai B6")
+    parser.add_argument(
+        "--pinned",
+        action="store_true",
+        help=(
+            "sajikan satu varian pinned tanpa engine dinamis; B6 memakai "
+            "jalur pinned lama, B5 selalu pinned"
+        ),
+    )
     parser.add_argument("--no-generator", action="store_true", help="pakai stub")
     parser.add_argument(
         "--load-in-4bit",

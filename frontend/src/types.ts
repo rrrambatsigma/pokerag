@@ -85,7 +85,9 @@ export interface HealthInfo {
   pinned?: boolean;
   engine?: boolean;
   selectable_variants?: string[];
-  adapters?: Record<string, string>;
+  adapter_paths?: Record<string, string>;
+  adapters_available?: Record<string, string>;
+  adapters_loaded?: string[];
   effective?: Record<string, unknown> | null;
 }
 

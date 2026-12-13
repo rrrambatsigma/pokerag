@@ -4,8 +4,38 @@ export function stageMatrix(trace: ExecutionTrace): Array<{ name: string; status
   const names = ['planning', 'retrieval', 'sufficiency', 'generation', 'tools', 'verification', 'citations'];
   return names.map((name) => ({
     name,
-    status: trace.stages.find((stage) => stage.name === name)?.status ?? 'not_recorded',
+    status: (trace.stages ?? []).find((stage) => stage.name === name)?.status ?? 'not_recorded',
   }));
+}
+
+export function observedComponents(
+  trace: ExecutionTrace,
+): Array<{ name: string; observed: boolean }> {
+  const attempts = trace.attempts ?? [];
+  const subqueries = attempts.flatMap((attempt) => attempt.subqueries ?? []);
+  return [
+    { name: 'dense', observed: subqueries.some((sub) => sub.dense != null) },
+    { name: 'bm25', observed: subqueries.some((sub) => sub.bm25 != null) },
+    {
+      name: 'rrf',
+      observed: subqueries.some(
+        (sub) => (sub.fused_full?.length ?? 0) > 0 || (sub.fused_selected?.length ?? 0) > 0,
+      ),
+    },
+    { name: 'rerank', observed: attempts.some((attempt) => attempt.rerank?.enabled === true) },
+    { name: 'sufficiency', observed: attempts.some((attempt) => attempt.sufficiency != null) },
+    {
+      name: 'retry',
+      observed:
+        attempts.some((attempt) => attempt.reason === 'retry') ||
+        attempts.some((attempt) => attempt.retry_triggered === true),
+    },
+    { name: 'generation', observed: (trace.generation_calls ?? []).length > 0 },
+    { name: 'tools', observed: (trace.tool_calls ?? []).length > 0 },
+    { name: 'verification', observed: (trace.verification_attempts ?? []).length > 0 },
+    { name: 'temporal', observed: trace.temporal != null },
+    { name: 'citations', observed: trace.citations_detail != null },
+  ];
 }
 
 export function contributionTotal(candidate: CandidateTrace): number {

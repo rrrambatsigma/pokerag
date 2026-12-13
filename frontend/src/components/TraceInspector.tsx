@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ExecutionTrace, AttemptTrace, CandidateTrace } from '../trace/types';
 import { activeVersusWall, formatMs, formatTokens, rankChanges, stageMatrix } from '../trace/derive';
 import { downloadTrace } from '../trace/parse';
@@ -25,7 +25,7 @@ function CandidateTable({
   onLoadText,
 }: {
   title: string;
-  rows: CandidateTrace[];
+  rows?: CandidateTrace[] | null;
   scoreLabel?: string;
   showDelta?: Map<string, { before?: number; after?: number }>;
   onLoadText?: (ids: string[]) => void;
@@ -34,14 +34,16 @@ function CandidateTable({
     <div className="trace-table-wrap">
       <div className="trace-table-head">
         <strong>{title}</strong>
-        <span>{rows.length} baris</span>
-        {onLoadText && rows.length > 0 && (
+        <span>{rows == null ? 'not recorded' : `${rows.length} baris`}</span>
+        {onLoadText && rows != null && rows.length > 0 && (
           <button className="btn small" onClick={() => onLoadText(rows.map((item) => item.chunk_id))}>
             Muat teks
           </button>
         )}
       </div>
-      {rows.length === 0 ? (
+      {rows == null ? (
+        <p className="trace-empty">not recorded</p>
+      ) : rows.length === 0 ? (
         <p className="trace-empty">0 hasil</p>
       ) : (
         <div className="trace-table-scroll">
@@ -174,11 +176,20 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
   const [attemptIndex, setAttemptIndex] = useState(0);
   const [chunks, setChunks] = useState<Record<string, ChunkDetail>>({});
   const [chunkError, setChunkError] = useState<string | null>(null);
+  const [chunkMeta, setChunkMeta] = useState<{
+    identity: string;
+    requested: number;
+    batches: number;
+    missing: string[];
+  } | null>(null);
+  const requestToken = useRef(0);
 
   useEffect(() => {
+    requestToken.current += 1;
     setAttemptIndex(trace?.attempts.length ? trace.attempts.length - 1 : 0);
     setChunks({});
     setChunkError(null);
+    setChunkMeta(null);
   }, [trace?.trace_id]);
 
   if (!trace) {
@@ -201,6 +212,10 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
   }
 
   const timing = activeVersusWall(trace);
+  const instrumentationErrors = trace.instrumentation_errors ?? [];
+  const verificationAttempts = trace.verification_attempts ?? [];
+  const resourceSamples = trace.resource_samples ?? [];
+  const toolCalls = trace.tool_calls ?? [];
   const config = trace.effective_config as {
     corpus?: { snapshot?: string; index_version?: string };
     retrieval?: { strategy?: string };
@@ -212,22 +227,41 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
   const attempt = trace.attempts[attemptIndex] ?? trace.attempts[0];
 
   const loadText = async (ids: string[]) => {
-    try {
-      const corpus = config.corpus ?? {};
-      const retrieval = config.retrieval ?? {};
-      const payload = await getChunks(
-        ids,
-        corpus.snapshot ?? 'unknown',
-        retrieval.strategy ?? 'heading',
-        corpus.index_version ?? 'unknown',
+    const corpus = config.corpus ?? {};
+    const retrievalCfg = config.retrieval ?? {};
+    const snapshot = typeof corpus.snapshot === 'string' && corpus.snapshot ? corpus.snapshot : null;
+    const strategy = typeof retrievalCfg.strategy === 'string' && retrievalCfg.strategy
+      ? retrievalCfg.strategy
+      : null;
+    const indexVersion = typeof corpus.index_version === 'string' && corpus.index_version
+      ? corpus.index_version
+      : null;
+    if (!snapshot || !strategy || !indexVersion) {
+      setChunkError(
+        'identitas corpus tidak lengkap di trace (snapshot, strategy, index version); teks tidak dimuat',
       );
+      return;
+    }
+    const token = ++requestToken.current;
+    try {
+      const payload = await getChunks(ids, snapshot, strategy, indexVersion);
+      if (token !== requestToken.current) return;
       setChunks((prev) => {
         const next = { ...prev };
         payload.items.forEach((item) => { next[item.chunk_id] = item; });
         return next;
       });
-      setChunkError(payload.missing.length ? `chunk tidak ditemukan: ${payload.missing.join(', ')}` : null);
+      setChunkMeta({
+        identity: `${snapshot} · ${strategy} · ${indexVersion.slice(0, 12)}`,
+        requested: payload.requested,
+        batches: payload.batches,
+        missing: payload.missing,
+      });
+      setChunkError(
+        payload.missing.length ? `chunk tidak ditemukan: ${payload.missing.join(', ')}` : null,
+      );
     } catch (problem) {
+      if (token !== requestToken.current) return;
       setChunkError(problem instanceof Error ? problem.message : String(problem));
     }
   };
@@ -270,9 +304,9 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
       {warnings.map((warning) => (
         <div className="trace-warning" key={warning}>{warning}</div>
       ))}
-      {trace.instrumentation_errors.length > 0 && (
+      {instrumentationErrors.length > 0 && (
         <div className="trace-warning">
-          Instrumentasi: {trace.instrumentation_errors.join('; ')}
+          Instrumentasi: {instrumentationErrors.join('; ')}
         </div>
       )}
       {trace.error && <div className="trace-warning">Error eksekusi: {trace.error}</div>}
@@ -291,8 +325,8 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
         {sectionButton('overview', 'Ringkasan')}
         {sectionButton('retrieval', 'Retrieval')}
         {sectionButton('generation', 'Generation')}
-        {sectionButton('tools', `Tools ${trace.tool_calls?.length ?? 0}`)}
-        {sectionButton('verification', `Verifikasi ${trace.verification_attempts.length}`)}
+        {sectionButton('tools', `Tools ${toolCalls?.length ?? 0}`)}
+        {sectionButton('verification', `Verifikasi ${verificationAttempts.length}`)}
         {sectionButton('config', 'Konfigurasi')}
         {sectionButton('raw', 'Raw JSON')}
       </div>
@@ -322,16 +356,25 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
             </div>
             <div className="trace-card">
               <h3>Sitasi</h3>
-              <div className="citation-columns">
-                {(['retrieved', 'model', 'display_fallback'] as const).map((key) => (
-                  <div key={key}>
-                    <strong>{key}</strong>
-                    <p className="mono">
-                      {(trace.citations_detail?.[key] ?? []).map((item) => item.chunk_id).join(', ') || '0 hasil'}
-                    </p>
-                  </div>
-                ))}
-              </div>
+              {trace.citations_detail == null ? (
+                <p className="trace-empty">not recorded</p>
+              ) : (
+                <div className="citation-columns">
+                  {(['retrieved', 'model', 'display_fallback'] as const).map((key) => {
+                    const entries = trace.citations_detail?.[key];
+                    return (
+                      <div key={key}>
+                        <strong>{key}</strong>
+                        <p className="mono">
+                          {entries == null
+                            ? 'not recorded'
+                            : entries.map((item) => item.chunk_id).join(', ') || '0 hasil'}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="trace-card">
               <h3>Timing dan resource</h3>
@@ -341,10 +384,11 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
                 <span>retrieval</span><b>{formatMs(trace.run_timing?.retrieval_ms)}</b>
                 <span>generation</span><b>{formatMs(trace.run_timing?.generation_ms)}</b>
               </div>
+              {resourceSamples.length === 0 && <p className="trace-empty">not recorded</p>}
               <table className="trace-table">
                 <thead><tr><th>label</th><th>scope</th><th>alloc</th><th>peak</th><th>total</th></tr></thead>
                 <tbody>
-                  {trace.resource_samples.map((sample, index) => (
+                  {resourceSamples.map((sample, index) => (
                     <tr key={`${sample.label}-${index}`}>
                       <td>{String(sample.label)}</td>
                       <td>{String(sample.scope ?? 'unknown')}</td>
@@ -369,6 +413,15 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
               ))}
             </div>
             {attempt ? <AttemptView attempt={attempt} onLoadText={loadText} /> : <p className="trace-empty">retrieval tidak terekam</p>}
+            {chunkMeta && (
+              <div className="trace-filter">
+                <span>identitas {chunkMeta.identity}</span>
+                <span>{chunkMeta.requested} id · {chunkMeta.batches} batch</span>
+                {chunkMeta.missing.length > 0 && (
+                  <span>missing {chunkMeta.missing.length}: {chunkMeta.missing.join(', ')}</span>
+                )}
+              </div>
+            )}
             {Object.keys(chunks).length > 0 && (
               <div className="trace-card">
                 <h3>Teks passage</h3>
@@ -424,8 +477,11 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
 
         {section === 'tools' && (
           <div className="trace-stack">
-            {(trace.tool_calls ?? []).length === 0 && <p className="trace-empty">0 tool call</p>}
-            {(trace.tool_calls ?? []).map((tool, index) => (
+            {trace.tool_calls == null && <p className="trace-empty">not recorded</p>}
+            {toolCalls.length === 0 && trace.tool_calls != null && (
+              <p className="trace-empty">0 tool call</p>
+            )}
+            {toolCalls.map((tool, index) => (
               <div key={`${tool.tool}-${index}`} className="trace-card">
                 <h3>{tool.tool} · {tool.trigger ?? 'unknown'}</h3>
                 <div className="trace-kv">
@@ -443,8 +499,11 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
 
         {section === 'verification' && (
           <div className="trace-stack">
-            {trace.verification_attempts.length === 0 && <p className="trace-empty">0 verifikasi</p>}
-            {trace.verification_attempts.map((item) => (
+            {trace.verification_attempts == null && <p className="trace-empty">not recorded</p>}
+            {verificationAttempts.length === 0 && trace.verification_attempts != null && (
+              <p className="trace-empty">0 verifikasi</p>
+            )}
+            {verificationAttempts.map((item) => (
               <div key={item.attempt_id} className="trace-card">
                 <h3>Attempt {item.attempt} · {item.decision ?? 'not recorded'}</h3>
                 <div className="trace-kv">

@@ -137,9 +137,18 @@ sed -i 's/^POKERAG_VARIANT=.*/POKERAG_VARIANT=B6/' .env
 docker compose up -d backend
 ```
 
-B5 membutuhkan `artifacts/adapters/B5-r7`. B6 membutuhkan tool catalog dan
-Qdrant Server yang berisi koleksi heading. Keduanya memakai mode pinned, bukan
-selector B0-B6 penuh.
+B5 membutuhkan `artifacts/adapters/B5-r7` dan selalu memakai mode pinned.
+B6 membutuhkan tool catalog dan Qdrant Server yang berisi koleksi heading.
+Dengan WP-OBS-03, B6 ikut `VariantEngine` dan bisa dipilih per request bersama
+B0-B4. Untuk menyajikan B6 sebagai satu varian pinned seperti sebelumnya,
+tambahkan `--pinned` ke command backend:
+
+```bash
+pokerag-api --variant B6 --pinned --host 0.0.0.0 --port 8000
+```
+
+Health membedakan `adapter_paths` (path yang dikonfigurasi), `adapters_available`
+(path yang ada di disk), dan `adapters_loaded` (adapter yang dimuat proses ini).
 
 ## Override CPU
 

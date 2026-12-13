@@ -79,38 +79,89 @@ export async function askApi(
 
 
 const chunkCache = new Map<string, ChunkDetail>();
+const CHUNK_BATCH = 50;
 
+function chunkKey(snapshot: string, strategy: string, indexVersion: string, id: string) {
+  return `${snapshot}|${strategy}|${indexVersion}|${id}`;
+}
+
+export interface ChunkLookup {
+  items: ChunkDetail[];
+  missing: string[];
+  requested: number;
+  batches: number;
+}
+
+/**
+ * Resolve immutable chunk IDs against one exact snapshot identity.
+ *
+ * The caller supplies snapshot, strategy, and index version from the trace, so
+ * passages are never guessed. Requests are batched in groups of 50, and the
+ * server response identity must match the request.
+ */
 export async function getChunks(
   ids: string[],
   snapshot: string,
   strategy: string,
   indexVersion: string,
-): Promise<{ items: ChunkDetail[]; missing: string[] }> {
-  const unique = [...new Set(ids)].slice(0, 50);
-  if (unique.length === 0) return { items: [], missing: [] };
-  const key = `${snapshot}|${strategy}|${indexVersion}|${unique.sort().join(',')}`;
-  const cached = unique.map((id) => chunkCache.get(`${snapshot}|${indexVersion}|${id}`));
-  if (cached.every(Boolean)) {
-    return { items: cached.filter(Boolean) as ChunkDetail[], missing: [] };
+): Promise<ChunkLookup> {
+  if (!snapshot || !strategy || !indexVersion) {
+    throw new Error('identitas corpus (snapshot, strategy, index version) tidak lengkap');
   }
-  const params = new URLSearchParams({
-    ids: unique.join(','),
-    snapshot,
-    strategy,
-    index_version: indexVersion,
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) {
+    return { items: [], missing: [], requested: 0, batches: 0 };
+  }
+
+  const missing: string[] = [];
+  const found: ChunkDetail[] = [];
+  const pending: string[] = [];
+  unique.forEach((id) => {
+    const cached = chunkCache.get(chunkKey(snapshot, strategy, indexVersion, id));
+    if (cached) found.push(cached);
+    else pending.push(id);
   });
-  const response = await fetch(`/api/chunks?${params.toString()}`);
-  if (!response.ok) {
-    const detail = await response.json().catch(() => ({}));
-    throw new Error(detail.detail ?? `API ${response.status}`);
+
+  const batches = Math.ceil(pending.length / CHUNK_BATCH);
+  for (let start = 0; start < pending.length; start += CHUNK_BATCH) {
+    const batch = pending.slice(start, start + CHUNK_BATCH);
+    const params = new URLSearchParams({
+      ids: batch.join(','),
+      snapshot,
+      strategy,
+      index_version: indexVersion,
+    });
+    const response = await fetch(`/api/chunks?${params.toString()}`);
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => ({}))) as { detail?: string };
+      throw new Error(detail.detail ?? `API ${response.status}`);
+    }
+    const payload = (await response.json()) as {
+      snapshot: string;
+      strategy: string;
+      index_version: string;
+      items: ChunkDetail[];
+      missing: string[];
+    };
+    if (
+      payload.snapshot !== snapshot ||
+      payload.strategy !== strategy ||
+      payload.index_version !== indexVersion
+    ) {
+      throw new Error(
+        `identitas chunk berubah: ${payload.snapshot}/${payload.strategy}/${payload.index_version}`,
+      );
+    }
+    payload.items.forEach((item) => {
+      chunkCache.set(chunkKey(snapshot, strategy, indexVersion, item.chunk_id), item);
+      found.push(item);
+    });
+    missing.push(...payload.missing);
   }
-  const payload = (await response.json()) as {
-    items: ChunkDetail[];
-    missing: string[];
-  };
-  payload.items.forEach((item) =>
-    chunkCache.set(`${snapshot}|${indexVersion}|${item.chunk_id}`, item),
-  );
-  void key;
-  return payload;
+
+  return { items: found, missing, requested: unique.length, batches };
+}
+
+export function clearChunkCache(): void {
+  chunkCache.clear();
 }

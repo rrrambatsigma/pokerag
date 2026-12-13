@@ -441,3 +441,12 @@ def test_chunks_rejects_snapshot_and_index_mismatch() -> None:
     assert bad_index.status_code == 409
     assert missing.status_code == 200
     assert missing.json()["missing"] == ["tidak-ada"]
+
+
+def test_health_separates_configured_and_available_adapters() -> None:
+    with client()[0] as http:
+        payload = http.get("/api/health").json()
+
+    assert "B5" in payload["adapter_paths"]
+    assert set(payload["adapters_available"]) <= set(payload["adapter_paths"])
+    assert payload["adapters_loaded"] == []

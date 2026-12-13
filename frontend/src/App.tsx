@@ -9,11 +9,18 @@ import { TraceInspector } from './components/TraceInspector';
 import { useChatStore } from './hooks/useChatStore';
 import { variantMode } from './lib/mode';
 import { SNAPSHOT } from './mock/data';
-import { parseTraceFile } from './trace/parse';
+import { parseTrace, parseTraceFile } from './trace/parse';
 import type { ExecutionTrace } from './trace/types';
 import type { Citation, Tab } from './types';
 
 interface TraceEntry {
+  trace: ExecutionTrace | null;
+  warnings: string[];
+  source: string;
+  error?: string;
+}
+
+interface ImportedTraceEntry {
   trace: ExecutionTrace;
   warnings: string[];
   source: string;
@@ -27,8 +34,9 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [traces, setTraces] = useState<Record<string, TraceEntry>>({});
   const [selectedTrace, setSelectedTrace] = useState<string | null>(null);
-  const [importChoices, setImportChoices] = useState<TraceEntry[] | null>(null);
+  const [importChoices, setImportChoices] = useState<ImportedTraceEntry[] | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [traceError, setTraceError] = useState<string | null>(null);
 
   const effectiveVariant = health?.pinned ? health.variant : state.settings.variant;
   const mode = variantMode(effectiveVariant);
@@ -43,6 +51,19 @@ export default function App() {
   ) => {
     setTraces((prev) => ({ ...prev, [trace.trace_id]: { trace, warnings, source } }));
     setSelectedTrace(trace.trace_id);
+    setTraceError(null);
+    if (open) setTab('inspector');
+  };
+
+  const addTraceFailure = (raw: unknown, source: string, open = true) => {
+    const message = raw instanceof Error ? raw.message : String(raw);
+    const id =
+      raw && typeof raw === 'object' && typeof (raw as { trace_id?: unknown }).trace_id === 'string'
+        ? (raw as { trace_id: string }).trace_id
+        : `invalid-${Date.now()}`;
+    setTraces((prev) => ({ ...prev, [id]: { trace: null, warnings: [], source, error: message } }));
+    setSelectedTrace(id);
+    setTraceError(message);
     if (open) setTab('inspector');
   };
 
@@ -55,7 +76,12 @@ export default function App() {
   const handleSend = (text: string) => {
     send(text, state.settings, (messageId, trace) => {
       void messageId;
-      addTrace(trace, trace.complete ? [] : ['trace ditandai tidak lengkap'], 'chat', false);
+      try {
+        const parsed = parseTrace(trace, 'trace chat');
+        addTrace(parsed.trace, parsed.warnings, 'chat', false);
+      } catch (problem) {
+        addTraceFailure(problem, 'chat', false);
+      }
     });
     setTab('chat');
   };
@@ -132,13 +158,17 @@ export default function App() {
             <TraceInspector
               trace={selected?.trace ?? null}
               warnings={selected?.warnings ?? []}
-              error={importErrors[0] ?? null}
+              error={selected?.error ?? traceError ?? importErrors[0] ?? null}
               onImport={handleImport}
             />
           </section>
 
           <section className={`page ${tab === 'compare' ? 'active' : ''}`.trim()} role="tabpanel" aria-label="Compare">
-            <ComparePage health={health} settings={state.settings} onInspect={(trace) => addTrace(trace, [], 'compare')} />
+            <ComparePage
+              health={health}
+              settings={state.settings}
+              onInspect={(trace, warnings) => addTrace(trace, warnings, 'compare')}
+            />
           </section>
 
           <section className={`page ${tab === 'settings' ? 'active' : ''}`.trim()} role="tabpanel" aria-label="Setelan">

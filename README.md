@@ -456,6 +456,16 @@ pokerag-api --no-generator
 pokerag-api --variant B4 --load-in-4bit
 ```
 
+Sejak WP-OBS-03, `--variant B0` sampai `B4` dan `B6` menjalankan
+`VariantEngine`, sehingga varian bisa diganti per request lewat `/api/chat` dan
+`/api/health` melaporkan `selectable_variants`. `--variant B5` tetap pinned
+dengan adapter pilot SFT v1. Untuk kembali menyajikan tepat satu varian tanpa
+engine dinamis (termasuk B6), tambahkan `--pinned`:
+
+```bash
+pokerag-api --variant B6 --pinned --port 8000
+```
+
 Retrieval di-warmup saat startup supaya chat pertama tidak menunggu pemuatan
 embedder. UI memanggil `/api/chat`; jika API mati, store kembali ke mock dan
 menulis peringatan di konsol. Proxy Vite bisa diarahkan lewat

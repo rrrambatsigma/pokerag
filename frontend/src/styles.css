@@ -1545,3 +1545,9 @@ input {
   .trace-event { min-width: 100px; }
   .compare-controls textarea { font-size: 12px; }
 }
+
+.trace-status.pending { border-style: dotted; opacity: 0.8; }
+.trace-status.running { border-style: dashed; }
+.trace-status.stopped { background: #f2efe4; border-style: dashed; }
+.trace-status.aborted { background: #fdf1ef; border-color: var(--red); border-style: dashed; }
+.trace-status.done { background: #eef8f1; border-color: #2f8f52; }

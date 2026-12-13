@@ -101,7 +101,7 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
                     active={settings.variant === item.value}
                     onClick={() => onChange({ variant: item.value })}
                   >
-                    {item.label}
+                    {item.value === 'B5' ? `${item.label} · PILOT SFT V1` : item.label}
                   </PixelChip>
                 ))}
               </div>
@@ -116,6 +116,14 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
             <p className="warn" style={{ marginTop: 8 }}>
               Retrieval, chunking, dan top-K mengikuti preset varian ini.
             </p>
+            {variant === 'B5' && (
+              <p className="sub" style={{ marginTop: 8 }}>
+                B5 selalu pinned sebagai pilot SFT v1. Path adapter:{' '}
+                {health?.adapter_paths?.B5 ?? 'tidak dikonfigurasi'} ·{' '}
+                {health?.adapters_available?.B5 ? 'tersedia di disk' : 'tidak tersedia di disk'} ·{' '}
+                {health?.adapters_loaded?.includes('B5') ? 'aktif dimuat' : 'tidak dimuat pada proses ini'}.
+              </p>
+            )}
             <div className="row">
               <span>
                 Rekam trace

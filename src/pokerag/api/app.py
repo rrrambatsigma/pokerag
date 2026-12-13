@@ -281,6 +281,25 @@ def create_app(
     def health() -> HealthResponse:
         retriever = pool.get(cfg.strategy)
         index_cfg = cfg.index_config()
+        seed = ladder.sampling.seeds[0]
+        adapter_paths: dict[str, str] = {}
+        adapters_available: dict[str, str] = {}
+        for name, config in ladder.configs.items():
+            adapter = config.adapter
+            if not adapter.enabled or not adapter.path:
+                continue
+            adapter_paths[name] = adapter.path
+            candidate = (root / adapter.path.format(seed=seed)).resolve()
+            if candidate.exists():
+                adapters_available[name] = str(candidate)
+        adapters_loaded: list[str] = []
+        if (
+            app.state.variant_engine is None
+            and app.state.effective is not None
+            and app.state.effective.adapter
+            and app.state.effective.adapter.get("path")
+        ):
+            adapters_loaded.append(app.state.variant)
         return HealthResponse(
             status="ok",
             snapshot=cfg.index_config().snapshot,
@@ -302,11 +321,9 @@ def create_app(
                 if app.state.variant_engine is not None
                 else [app.state.variant]
             ),
-            adapters={
-                name: cfg_variant.adapter.path
-                for name, cfg_variant in ladder.configs.items()
-                if cfg_variant.adapter.enabled and cfg_variant.adapter.path
-            },
+            adapter_paths=adapter_paths,
+            adapters_available=adapters_available,
+            adapters_loaded=adapters_loaded,
             effective=(
                 app.state.variant_engine.effective_config(app.state.variant).model_dump()
                 if app.state.variant_engine is not None

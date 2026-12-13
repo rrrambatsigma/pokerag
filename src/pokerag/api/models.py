@@ -123,7 +123,9 @@ class HealthResponse(BaseModel):
     pinned: bool = False
     engine: bool = False
     selectable_variants: list[str] = Field(default_factory=list)
-    adapters: dict = Field(default_factory=dict)
+    adapter_paths: dict = Field(default_factory=dict)
+    adapters_available: dict = Field(default_factory=dict)
+    adapters_loaded: list[str] = Field(default_factory=list)
     effective: dict | None = None
     qdrant: str = "embedded"
     dense_search: str = "exact"

@@ -141,17 +141,17 @@ export interface ExecutionTrace {
   trace_version: string;
   trace_id: string;
   complete: boolean;
-  instrumentation_errors: string[];
+  instrumentation_errors?: string[];
   events: TraceEvent[];
   planner?: Record<string, unknown> | null;
   attempts: AttemptTrace[];
   generation_calls: ModelCallTrace[];
-  verification_attempts: VerificationAttemptTrace[];
+  verification_attempts?: VerificationAttemptTrace[] | null;
   tool_calls?: ToolCallTrace[] | null;
   citations_detail?: CitationsDetail | null;
   citations?: CitationRef[] | null;
   resources?: Record<string, number | string | null> | null;
-  resource_samples: Array<Record<string, number | string | null>>;
+  resource_samples?: Array<Record<string, number | string | null>> | null;
   boundary_timing?: Record<string, unknown> | null;
   run_timing?: Record<string, number> | null;
   run_id?: string | null;
@@ -160,7 +160,16 @@ export interface ExecutionTrace {
   canonical: boolean;
   effective_config: Record<string, unknown>;
   status: 'ok' | 'abstained' | 'error';
-  stages: Array<{ name: string; status: StageStatus; detail?: string | null }>;
+  stages?: Array<{ name: string; status: StageStatus; detail?: string | null }> | null;
+  retrieval?: {
+    mode?: string | null;
+    strategy?: string | null;
+    sufficiency?: number | null;
+    retried?: boolean | null;
+    filters?: Record<string, unknown> | null;
+  } | null;
+  temporal?: Record<string, unknown> | null;
+  authorization?: Record<string, number | boolean> | null;
   answer?: {
     text?: string | null;
     abstained?: boolean | null;
