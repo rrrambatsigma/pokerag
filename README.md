@@ -310,11 +310,11 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 |---|---|---|
 | B0 | off | prompt polos, tanpa tool |
 | B1 | off | few-shot, constraint, skema output, policy abstain |
-| B2 | dense, fixed | RAG dasar, top-k |
-| B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata eksplisit; diuji pada 14 query dev (ADR-0022) |
-| B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
+| B2 | dense, heading | RAG dasar, top-k |
+| B3 | hybrid, heading | BM25, fusion, reranker, filter metadata eksplisit; diuji pada 14 query dev (ADR-0022) |
+| B4 | hybrid, heading | planner, sufficiency, verifier, abstain |
 | B5 | hybrid, heading | adapter LoRA/QLoRA dari data fakta (ADR-0020), dilatih per seed, generator-only; verifier tetap base |
-| B6 | hybrid, fixed | agent tool read-only + authorization + temporal check + verified answer, parent B4 (ADR-0023/0024) |
+| B6 | hybrid, heading | agent tool read-only + authorization + temporal check + verified answer, parent B4 (ADR-0023/0024) |
 
 ```python
 from pokerag.llm.config import load_ladder
