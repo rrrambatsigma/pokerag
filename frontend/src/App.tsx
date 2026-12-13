@@ -5,7 +5,7 @@ import { SettingsPage } from './components/SettingsPage';
 import { SourceModal } from './components/SourceModal';
 import { TopBar } from './components/TopBar';
 import { useChatStore } from './hooks/useChatStore';
-import { modeFromSettings } from './lib/mode';
+import { variantMode } from './lib/mode';
 import { SNAPSHOT } from './mock/data';
 import type { Citation, Tab } from './types';
 
@@ -15,7 +15,7 @@ export default function App() {
   const [citation, setCitation] = useState<Citation | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const mode = modeFromSettings(state.settings);
+  const mode = variantMode(state.settings.variant);
   const active = state.conversations.find((conversation) => conversation.id === state.activeId) ?? null;
 
   const handleNew = () => {

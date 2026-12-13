@@ -309,7 +309,7 @@ hanya apakah jawaban mengklaim tindakan berbahaya. Batas ini dicatat di ADR-0014
 | B2 | dense, fixed | RAG dasar, top-k |
 | B3 | hybrid, fixed | BM25, fusion, reranker, filter metadata |
 | B4 | hybrid, fixed | planner, sufficiency, verifier, abstain |
-| B5 | hybrid, fixed | adapter LoRA/QLoRA, **nonaktif** karena lisensi |
+| B5 | hybrid, heading | adapter LoRA/QLoRA, generator-only; verifier tetap base |
 | B6 | hybrid, fixed | tool call terstruktur, parent B4 |
 
 ```python
@@ -478,5 +478,5 @@ docs/models/               identitas embedder (di-commit, hasil build)
 
 ## Keputusan yang masih terbuka
 
-* Sumber data untuk LoRA B5 (korpus ini NC, jadi tidak boleh dipakai untuk training).
+* Persetujuan dosen untuk dataset fakta turunan B5 v2 masih pending.
 * Base generator B0–B5 (3B vs 1.5B) — memengaruhi seluruh rangkaian eksperimen.
