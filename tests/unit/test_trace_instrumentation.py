@@ -523,3 +523,189 @@ def test_reranker_scores_cover_all_candidates_before_topk() -> None:
     assert len(rerank.sorted_full) == 8
     assert len(rerank.selected) == 5
     assert recorder.trace.run_timing["active_ms"] > 0
+
+
+class TraceBase(FakeBase):
+    def complete(self, messages, max_new_tokens=None, use_adapter=True):
+        from pokerag.llm import trace_recorder
+
+        recorder = trace_recorder.current_recorder()
+        call_id = None
+        if recorder is not None:
+            call_id = recorder.model_call(
+                kind=trace_recorder.current_kind(),
+                messages=list(messages),
+                raw_output=json.dumps({"answer": "ok", "citations": [], "abstain": False}),
+                model_id="fake",
+                revision="rev",
+                tokenizer="tok",
+                sampling={"temperature": 0.2},
+                max_new_tokens=max_new_tokens or 512,
+                adapter_available=False,
+                adapter_requested=use_adapter,
+                prompt_tokens=1,
+                completion_tokens=1,
+                duration_ms=1.0,
+                parent_id=trace_recorder.current_parent(),
+            )
+        return Completion(
+            text=json.dumps({"answer": "ok", "citations": [], "abstain": False}),
+            prompt_tokens=1,
+            completion_tokens=1,
+            call_id=call_id,
+        )
+
+
+def test_event_order_and_parent_references() -> None:
+    ladder, prompts, config = config_for("B4")
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=TraceBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: TracingRetriever(),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    recorder = engine.start_trace("B4")
+    engine.execute("B4", "What type is Cloyster?", recorder=recorder)
+    trace = recorder.trace
+
+    names = [event.name for event in trace.events]
+    first = [index for index, name in enumerate(names) if name == "retrieval_attempt"]
+    assert len(first) == 2 and first[0] < first[1]
+    ids = {event.event_id for event in trace.events}
+    for event in trace.events:
+        assert event.parent_id is None or event.parent_id in ids
+    generation = next(event for event in trace.events if event.name == "generation")
+    model_calls = [call for call in trace.generation_calls]
+    assert model_calls and all(call.parent_id in (None, generation.event_id) for call in model_calls)
+    call_ids = {call.call_id for call in trace.generation_calls}
+    for attempt in trace.verification_attempts:
+        assert attempt.model_call_id is None or attempt.model_call_id in call_ids
+
+
+def test_failed_generation_has_single_error_event() -> None:
+    ladder, prompts, config = config_for("B4")
+
+    class Broken:
+        name = "broken"
+
+        def generate(self, question, evidence):
+            raise RuntimeError("boom")
+
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=FakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: TracingRetriever(),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    engine._generator = lambda _name: Broken()  # type: ignore[assignment]
+    recorder = engine.start_trace("B4")
+    with __import__("pytest").raises(RuntimeError):
+        engine.execute("B4", "What type is Cloyster?", recorder=recorder)
+
+    generation = [event for event in recorder.trace.events if event.name == "generation"]
+    assert len(generation) == 1
+    assert generation[0].status == "error"
+    assert recorder.trace.status == "error"
+
+
+def test_active_timing_excludes_inter_pass_gap() -> None:
+    import time as clock
+
+    from pokerag.llm.execution import (
+        ExecutionPipeline,
+        GeneratorFactory,
+        RetrievalPipeline,
+    )
+    from pokerag.llm.sufficiency import TitleMatcher
+
+    ladder, prompts, config = config_for("B4")
+    matcher = TitleMatcher.from_snapshot(SNAPSHOT)
+    pipeline = ExecutionPipeline(
+        RetrievalPipeline(lambda _strategy: TracingRetriever(), TracingReranker(), matcher),
+        GeneratorFactory(ladder, ROOT),
+    )
+    recorder = TraceRecorder(
+        variant="B4", canonical=True, effective_config=config.model_dump(), query_id="q"
+    )
+
+    class Generator:
+        name = "fake"
+
+        def generate(self, question, evidence):
+            return Answer(text="ok", cited_chunk_ids=(evidence[0].chunk_id,) if evidence else ())
+
+    result, _ = pipeline.retrieve_stage(
+        "What type is Cloyster?", config, recorder=recorder
+    )
+    clock.sleep(0.25)
+    pipeline.generate_stage(
+        "What type is Cloyster?", result, Generator(), config, recorder=recorder
+    )
+    timing = recorder.trace.run_timing
+    assert timing["active_ms"] < timing["elapsed_wall_ms"] - 200
+    assert timing["retrieval_ms"] > 0
+    assert timing["generation_ms"] >= 0
+
+
+def test_trace_disabled_does_not_build_observers(monkeypatch) -> None:
+    import pokerag.llm.execution as execution_module
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("observer tidak boleh dibuat saat tracing mati")
+
+    monkeypatch.setattr(execution_module, "RetrievalObserver", forbidden)
+    ladder, prompts, config = config_for("B4")
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=FakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: TracingRetriever(),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    result = engine.execute("B4", "What type is Cloyster?")
+    assert result.retrieval.hits
+
+
+def test_api_records_display_fallback_separately() -> None:
+    class Silent:
+        name = "silent"
+
+        def generate(self, question, evidence):
+            return Answer(text="Jawaban tanpa sitasi.", cited_chunk_ids=())
+
+    from fastapi.testclient import TestClient
+
+    app = create_app(
+        config_path=SERVE,
+        retrievers={"heading": TracingRetriever()},
+        generator=Silent(),
+        reranker=TracingReranker(),
+        variant_name="B4",
+    )
+    with TestClient(app) as http:
+        response = http.post(
+            "/api/chat",
+            json={"message": "What type is Cloyster?", "include_trace": True},
+        )
+    payload = response.json()
+    assert payload["message"]["citations"]
+    detail = payload["trace"]["citations_detail"]
+    assert detail["model"] == []
+    assert detail["display_fallback"]
+
+
+def test_instrumentation_error_marks_trace_incomplete() -> None:
+    recorder = TraceRecorder(
+        variant="B4", canonical=True, effective_config={}, query_id="q"
+    )
+    recorder.instrumentation_error("model_call instrumentation failed: RuntimeError")
+    assert recorder.trace.complete is False
+    assert recorder.trace.instrumentation_errors

@@ -196,7 +196,8 @@ class VerifyingGenerator:
                         attempt=repairs + 1,
                         model_call_id=verdict.call_id,
                         candidate_answer=candidate.text,
-                        raw_verdict=verdict.raw,
+                        candidate_call_id=getattr(candidate, "call_id", None),
+                        raw_verdict=None,
                         parse_mode=verdict.parse_mode,
                         verdict={
                             "supported": verdict.supported,
@@ -247,6 +248,8 @@ class VerifyingGenerator:
                 cited_chunk_ids=repaired.cited_chunk_ids,
                 abstained=repaired.abstained,
                 raw=repaired.raw,
+                call_id=completion.call_id,
+                parse_mode=repaired.parse_mode,
                 tool_trace=tool_trace,
                 tool_citations=tool_citations,
                 authorization_summary=authorization_summary,

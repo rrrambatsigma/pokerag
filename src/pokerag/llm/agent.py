@@ -319,6 +319,8 @@ class AgenticGenerator:
             prompt_tokens=prompt_tokens or answer.prompt_tokens,
             completion_tokens=completion_tokens or answer.completion_tokens,
             raw=answer.raw,
+            call_id=answer.call_id,
+            parse_mode=answer.parse_mode,
             tool_trace=tuple(traces),
             tool_citations=tuple(dict.fromkeys(cited_docs)),
             authorization_summary=cls._summary(traces, budget_exhausted),

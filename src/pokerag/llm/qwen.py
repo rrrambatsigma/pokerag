@@ -321,7 +321,17 @@ class QwenGenerator:
                     duration_ms=(time.perf_counter() - started) * 1000,
                     parent_id=trace_recorder.current_parent(),
                 )
-        except Exception:
+        except Exception as error:
+            try:
+                from pokerag.llm import trace_recorder
+
+                recorder = trace_recorder.current_recorder()
+                if recorder is not None:
+                    recorder.instrumentation_error(
+                        f"model_call instrumentation failed: {type(error).__name__}"
+                    )
+            except Exception:
+                pass
             call_id = None
         return Completion(
             text=raw,

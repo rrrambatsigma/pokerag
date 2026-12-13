@@ -39,6 +39,7 @@ from pokerag.llm.execution import (
 from pokerag.llm.stub import StubGenerator
 from pokerag.llm.sufficiency import TitleMatcher
 from pokerag.llm.trace_recorder import TraceRecorder
+from pokerag.llm.trace import CitationsDetail
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
 from pokerag.retrieval.filters import MetadataFilter
@@ -369,6 +370,15 @@ def create_app(
                 answer, hits, enabled=not answer.abstained
             )
             citations = _citations_from_refs(refs, hits, document_meta())
+            if recorder is not None:
+                model_refs = CitationBuilder.model_citations(answer, hits)
+                fallback_refs = () if model_refs else CitationBuilder.retrieved(hits[:1])
+                recorder.trace.citations_detail = CitationsDetail(
+                    retrieved=list(CitationBuilder.retrieved(hits)),
+                    model=list(model_refs),
+                    display_fallback=list(fallback_refs) if not answer.abstained else [],
+                )
+                recorder.trace.citations = list(model_refs)
             message = ChatMessage(
                 id=uuid.uuid4().hex,
                 text=answer.text,
@@ -434,6 +444,19 @@ def create_app(
             answer, result.hits, enabled=not answer.abstained
         )
         citations = _citations_from_refs(refs, result.hits, document_meta())
+        if recorder is not None:
+            model_refs = CitationBuilder.model_citations(answer, result.hits)
+            fallback_refs = (
+                () if model_refs else CitationBuilder.retrieved(result.hits[:1])
+            )
+            recorder.trace.citations_detail = CitationsDetail(
+                retrieved=list(CitationBuilder.retrieved(result.hits)),
+                model=list(model_refs),
+                display_fallback=(
+                    list(fallback_refs) if not answer.abstained else []
+                ),
+            )
+            recorder.trace.citations = list(model_refs)
         hits = list(result.hits)
         retrieval_trace = (
             {

@@ -30,7 +30,14 @@ from pokerag.llm.qwen import QwenGenerator, build_messages, parse_answer
 from pokerag.llm.sufficiency import TitleMatcher, evidence_sufficiency
 from pokerag.llm.temporal import check_temporal
 from pokerag.retrieval.observer import RerankObservation, RetrievalObserver, SubqueryObservation
-from pokerag.llm.trace_recorder import TraceRecorder, call_scope, current_recorder, trace_scope
+from pokerag.llm.trace_recorder import (
+    TraceRecorder,
+    call_scope,
+    current_parent,
+    current_recorder,
+    parent_scope,
+    trace_scope,
+)
 from pokerag.llm.trace import (
     AnswerTrace,
     CandidateTrace,
@@ -165,6 +172,7 @@ class PromptGenerator:
             completion_tokens=completion.completion_tokens,
             raw=completion.text,
             parse_mode=parsed.parse_mode,
+            call_id=completion.call_id,
         )
 
 
@@ -392,7 +400,6 @@ class RetrievalPipeline:
                 timing=trace.timing,
             )
             if recorder is not None:
-                recorder.event("retrieval_attempt", status="skipped", detail=attempt.attempt_id)
                 recorder.retrieval_attempt(attempt)
             return RetrievalResult(
                 subqueries=tuple(),
@@ -407,12 +414,25 @@ class RetrievalPipeline:
             )
 
         subqueries = self.plan(question, config)
+        first_event = (
+            recorder.begin("retrieval_attempt", parent_id=current_parent())
+            if recorder is not None
+            else None
+        )
         retriever = self._retriever_for(strategy)
         search_kwargs = {"filters": filters} if filters is not None else {}
         attempt_started = time.perf_counter()
 
+        observe = recorder is not None
         subquery_traces, candidates, dropped = self._collect(
-            subqueries, mode, candidate_k, search_kwargs, retriever, config
+            subqueries,
+            mode,
+            candidate_k,
+            search_kwargs,
+            retriever,
+            config,
+            attempt=1,
+            observe=observe,
         )
         dedup_kept = len(candidates)
         dedup_dropped = len(dropped)
@@ -420,7 +440,7 @@ class RetrievalPipeline:
         reranked_hits = None
         if config.reranker is not None and self._reranker is not None:
             rerank_trace = self._rerank(
-                question, candidates, top_k, attempt=1, initial=True
+                question, candidates, top_k, attempt=1, initial=True, observe=observe
             )
             hits = self._last_reranked
             reranked_hits = list(hits)
@@ -477,6 +497,8 @@ class RetrievalPipeline:
                 retriever,
                 config,
                 known_ids={hit.chunk_id for hit in candidates},
+                attempt=2,
+                observe=observe,
             )
             retry_new = [hit.chunk_id for hit in wider]
             retry_hits = None
@@ -484,7 +506,12 @@ class RetrievalPipeline:
             if wider:
                 combined = list(candidates) + list(wider)
                 retry_rerank = self._rerank(
-                    question, combined, top_k, attempt=2, initial=False
+                    question,
+                    combined,
+                    top_k,
+                    attempt=2,
+                    initial=False,
+                    observe=observe,
                 )
                 hits = self._last_reranked
                 retry_hits = list(hits)
@@ -522,13 +549,18 @@ class RetrievalPipeline:
             first.retry_triggered = True
             pending_second = second
             if recorder is not None:
-                recorder.event("retrieval_attempt", detail=second.attempt_id)
+                recorder.end(first_event, detail=first.attempt_id)
+                retry_event = recorder.begin(
+                    "retrieval_attempt", parent_id=current_parent()
+                )
+                recorder.end(retry_event, detail=second.attempt_id)
         elif use_sufficiency:
             first.retry_triggered = False
             first.retry_new_candidates = []
 
         if recorder is not None:
-            recorder.event("retrieval_attempt", detail=first.attempt_id)
+            if first_event is not None and pending_second is None:
+                recorder.end(first_event, detail=first.attempt_id)
             recorder.retrieval_attempt(first)
             if pending_second is not None:
                 recorder.retrieval_attempt(pending_second)
@@ -564,15 +596,17 @@ class RetrievalPipeline:
         retriever,
         config,
         known_ids=None,
+        attempt: int = 1,
+        observe: bool = False,
     ) -> tuple[list[SubqueryTrace], list[Hit], list[str]]:
         traces: list[SubqueryTrace] = []
         candidates: list[Hit] = []
         dropped: list[str] = []
         seen = set(known_ids or ())
         for index, subquery in enumerate(subqueries):
-            observer = RetrievalObserver(subquery)
+            observer = RetrievalObserver(subquery) if observe else None
             started = time.perf_counter()
-            if _accepts(retriever.search, "observer"):
+            if observe and _accepts(retriever.search, "observer"):
                 hits = retriever.search(
                     subquery,
                     mode=mode,
@@ -584,14 +618,16 @@ class RetrievalPipeline:
                 hits = retriever.search(
                     subquery, mode=mode, top_k=top_k, **search_kwargs
                 )
-            traces.append(
-                self._subquery_trace(
-                    observer.data,
-                    index,
-                    round((time.perf_counter() - started) * 1000, 3),
-                    config,
+            if observer is not None:
+                traces.append(
+                    self._subquery_trace(
+                        observer.data,
+                        index,
+                        round((time.perf_counter() - started) * 1000, 3),
+                        config,
+                        attempt,
+                    )
                 )
-            )
             for hit in hits:
                 if hit.chunk_id in seen:
                     dropped.append(hit.chunk_id)
@@ -601,7 +637,12 @@ class RetrievalPipeline:
         return traces, candidates, dropped
 
     def _subquery_trace(
-        self, data: SubqueryObservation, index: int, duration_ms: float, config
+        self,
+        data: SubqueryObservation,
+        index: int,
+        duration_ms: float,
+        config,
+        attempt: int = 1,
     ) -> SubqueryTrace:
         def source(raw):
             if raw is None:
@@ -671,7 +712,7 @@ class RetrievalPipeline:
 
         return SubqueryTrace.model_validate(
             {
-                "subquery_id": f"sq-{index + 1}",
+                "subquery_id": f"sq-{attempt}-{index + 1}",
                 "text": data.text,
                 "dense": source(data.dense),
                 "bm25": source(data.bm25),
@@ -683,13 +724,15 @@ class RetrievalPipeline:
             }
         )
 
-    def _rerank(self, question, candidates, top_k, *, attempt, initial) -> RerankTrace:
+    def _rerank(
+        self, question, candidates, top_k, *, attempt, initial, observe=False
+    ) -> RerankTrace:
         captured: list[RerankObservation] = []
 
         def observer(**kwargs):
             captured.append(RerankObservation(**kwargs))
 
-        if _accepts(self._reranker.rerank, "observer"):
+        if observe and _accepts(self._reranker.rerank, "observer"):
             hits = self._reranker.rerank(
                 question, candidates, top_k, observer=observer
             )
@@ -698,7 +741,7 @@ class RetrievalPipeline:
         self._last_reranked = hits
         observation = captured[0] if captured else None
         if observation is None:
-            return RerankTrace(enabled=True, input=_candidate_trace(candidates))
+            return RerankTrace(enabled=True)
         scores = [
             {
                 "chunk_id": pair[0].chunk_id,
@@ -949,10 +992,19 @@ class ExecutionPipeline:
         trace = recorder.trace if recorder is not None else trace
         trace = trace or self.new_trace(config, query_id=query_id)
         started = time.perf_counter()
+        retrieval_event = None
+        if recorder is not None:
+            retrieval_event = recorder.begin("retrieval")
         try:
-            result = self.retrieval.retrieve(
-                question, config, filters, query_id=query_id, recorder=recorder
-            )
+            if retrieval_event is not None:
+                with parent_scope(retrieval_event):
+                    result = self.retrieval.retrieve(
+                        question, config, filters, query_id=query_id, recorder=recorder
+                    )
+            else:
+                result = self.retrieval.retrieve(
+                    question, config, filters, query_id=query_id, recorder=recorder
+                )
         except Exception as error:
             trace.status = "error"
             trace.error = str(error)
@@ -988,8 +1040,12 @@ class ExecutionPipeline:
         else:
             trace.stages.append(StageEvent(name="sufficiency", status="skipped"))
         trace.retrieval = result.trace
-        if recorder is not None:
-            recorder.event("retrieval", status="skipped" if mode == "off" else "completed")
+        if recorder is not None and retrieval_event is not None:
+            recorder.end(
+                retrieval_event,
+                status="skipped" if mode == "off" else "completed",
+            )
+            recorder.add_active(retrieval_ms=float(result.trace.timing.duration_ms or 0.0))
         return result, trace
 
     def generate_stage(
@@ -1008,11 +1064,12 @@ class ExecutionPipeline:
         if trace.retrieval is None:
             trace.retrieval = result.trace
         started = time.perf_counter()
+        generation_event = None
         if recorder is not None:
-            recorder.event("generation")
+            generation_event = recorder.begin("generation")
         try:
             if recorder is not None:
-                with trace_scope(recorder):
+                with trace_scope(recorder), parent_scope(generation_event):
                     answer = generator.generate(question, result.hits)
             else:
                 answer = generator.generate(question, result.hits)
@@ -1021,7 +1078,10 @@ class ExecutionPipeline:
             trace.error = str(error)
             trace.stages.append(StageEvent(name="generation", status="error", detail=str(error)))
             if recorder is not None:
-                recorder.event("generation", status="error", detail=str(error))
+                if generation_event is not None:
+                    recorder.end(generation_event, status="error", detail=str(error))
+                else:
+                    recorder.event("generation", status="error", detail=str(error))
             raise
         duration = round((time.perf_counter() - started) * 1000, 3)
 
@@ -1091,7 +1151,10 @@ class ExecutionPipeline:
         trace.stages.append(StageEvent(name="citations", status="completed"))
         trace.status = "abstained" if answer.abstained else "ok"
         if recorder is not None:
-            recorder.sample_resources("after_generation")
+            if generation_event is not None:
+                recorder.end(generation_event)
+            recorder.add_active(generation_ms=duration)
+            recorder.sample_resources("after_generation", scope="process")
             recorder.finish(
                 answer=answer,
                 retrieved=retrieved,

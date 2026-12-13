@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 TRACE_VERSION = "v2"
 
-StageStatus = Literal["completed", "skipped", "error", "not_recorded"]
+StageStatus = Literal["running", "completed", "skipped", "error", "not_recorded"]
 
 
 class StageTiming(BaseModel):
@@ -174,6 +174,7 @@ class VerificationAttemptTrace(BaseModel):
     attempt: int
     model_call_id: str | None = None
     candidate_answer: str | None = None
+    candidate_call_id: str | None = None
     raw_verdict: str | None = None
     parse_mode: str | None = None
     verdict: dict | None = None
@@ -270,6 +271,8 @@ class ExecutionTrace(BaseModel):
 
     trace_version: str = TRACE_VERSION
     trace_id: str
+    complete: bool = True
+    instrumentation_errors: list[str] = Field(default_factory=list)
     events: list[TraceEvent] = Field(default_factory=list)
     planner: dict | None = None
     attempts: list[RetrievalAttemptTrace] = Field(default_factory=list)
@@ -278,6 +281,7 @@ class ExecutionTrace(BaseModel):
     citations_detail: CitationsDetail | None = None
     resources: ResourceTrace | None = None
     resource_samples: list[dict] = Field(default_factory=list)
+    boundary_timing: dict | None = None
     run_timing: dict | None = None
     run_id: str | None = None
     query_id: str | None = None

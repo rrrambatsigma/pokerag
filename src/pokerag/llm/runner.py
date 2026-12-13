@@ -164,6 +164,8 @@ def run_variant(
     traces: dict[str, ExecutionTrace] = {}
     recorders: dict[str, TraceRecorder] = {}
     retrieval_ms: dict[str, float] = {}
+    timing = {"warmup_ms": 0.0, "retrieval_pass_ms": 0.0, "inter_pass_ms": 0.0,
+              "generation_pass_ms": 0.0, "model_load_ms": 0.0}
     run_id = new_run_id(variant_name, run_index)
     if trace_enabled:
         try:
@@ -175,7 +177,9 @@ def run_variant(
             pass
     try:
         if retriever is not None and config.retrieval["mode"] != "off":
+            warm = time.perf_counter()
             retriever.search("warmup", mode=str(config.retrieval["mode"]), top_k=1)
+            timing["warmup_ms"] = round((time.perf_counter() - warm) * 1000, 3)
         for query in ordered:
             started = time.perf_counter()
             filters = query.filters if config.retrieval["filter_allowed"] else None
@@ -216,9 +220,17 @@ def run_variant(
             for recorder in recorders.values():
                 recorder.sample_resources("after_retrieval_release")
 
+    timing["retrieval_pass_ms"] = round(sum(retrieval_ms.values()), 3)
+    retrieval_finished = time.perf_counter()
+    timing["inter_pass_ms"] = 0.0
     tool_registry = None
     if generator is None:
+        timing["inter_pass_ms"] = round(
+            (time.perf_counter() - retrieval_finished) * 1000, 3
+        )
+        load_started = time.perf_counter()
         base, _adapter_path = factory.build_base(config, prompts)
+        timing["model_load_ms"] = round((time.perf_counter() - load_started) * 1000, 3)
         if variant.tools:
             catalog = load_document_catalog(cfg.index_config())
             tool_registry = build_registry(
@@ -231,6 +243,7 @@ def run_variant(
             base, config, prompts, tool_registry=tool_registry
         )
 
+    generation_started = time.perf_counter()
     predictions: list[dict] = []
     records: list[RequestRecord] = []
     for query in ordered:
@@ -294,6 +307,7 @@ def run_variant(
             )
         )
 
+    timing["generation_pass_ms"] = round((time.perf_counter() - generation_started) * 1000, 3)
     trace_info = None
     if trace_enabled and recorders:
         trace_path = Path(out_root) / run_id / "traces.jsonl"
@@ -387,6 +401,7 @@ def run_variant(
             ),
             "sufficiency_retried": sum(1 for item in results.values() if item.retried),
             "trace": trace_info,
+            "timing": timing,
             "adapter": variant.adapter.path,
             "adapter_path": adapter_path,
             "adapter_sha256": (

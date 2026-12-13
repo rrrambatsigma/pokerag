@@ -27,6 +27,7 @@ class Answer:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     raw: str | None = None
+    call_id: str | None = None
     verified: bool | None = None
     repairs: int = 0
     tool_trace: tuple[dict, ...] = ()

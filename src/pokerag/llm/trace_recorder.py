@@ -33,6 +33,7 @@ _PARENT: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 MAX_RAW_CHARS = int(os.environ.get("POKERAG_TRACE_MAX_CHARS", "0")) or None
+_SUMMARY_STAGES: set[str] = set()
 
 
 def current_recorder() -> "TraceRecorder | None":
@@ -57,9 +58,20 @@ def trace_scope(recorder: "TraceRecorder | None"):
 
 
 @contextmanager
+def parent_scope(parent_id: str | None):
+    token = _PARENT.set(parent_id)
+    try:
+        yield
+    finally:
+        _PARENT.reset(token)
+
+
+@contextmanager
 def call_scope(kind: str, parent_id: str | None = None):
     kind_token = _KIND.set(kind)
-    parent_token = _PARENT.set(parent_id)
+    parent_token = _PARENT.set(
+        parent_id if parent_id is not None else _PARENT.get()
+    )
     try:
         yield
     finally:
@@ -97,6 +109,59 @@ class TraceRecorder:
         )
         self._started = time.perf_counter()
         self._seq = 0
+        self._open: dict[str, tuple[float, TraceEvent]] = {}
+        self._active_ms = 0.0
+        self._retrieval_ms = 0.0
+        self._generation_ms = 0.0
+        self._wall_start = time.perf_counter()
+
+    def begin(
+        self,
+        name: str,
+        *,
+        parent_id: str | None = None,
+        detail: str | None = None,
+        event_id: str | None = None,
+    ) -> str:
+        event = TraceEvent(
+            seq=self._seq,
+            event_id=event_id or uuid.uuid4().hex,
+            parent_id=parent_id,
+            name=name,
+            status="running",
+            detail=detail,
+        )
+        self._seq += 1
+        self.trace.events.append(event)
+        self._open[event.event_id] = (time.perf_counter(), event)
+        return event.event_id
+
+    def end(
+        self,
+        event_id: str,
+        *,
+        status: str = "completed",
+        detail: str | None = None,
+    ) -> None:
+        entry = self._open.pop(event_id, None)
+        if entry is None:
+            return
+        started, event = entry
+        event.status = status  # type: ignore[assignment]
+        event.timing = StageTiming(
+            duration_ms=round((time.perf_counter() - started) * 1000, 3)
+        )
+        if detail is not None:
+            event.detail = detail
+        if event.name in _SUMMARY_STAGES:
+            self.trace.stages.append(
+                StageEvent(
+                    name=event.name,
+                    status=event.status,
+                    timing=event.timing,
+                    detail=event.detail,
+                )
+            )
 
     def event(
         self,
@@ -107,20 +172,22 @@ class TraceRecorder:
         detail: str | None = None,
         event_id: str | None = None,
     ) -> str:
-        event = TraceEvent(
-            seq=self._seq,
-            event_id=event_id or uuid.uuid4().hex,
-            parent_id=parent_id,
-            name=name,
-            status=status,  # type: ignore[arg-type]
-            detail=detail,
+        event_id = self.begin(
+            name, parent_id=parent_id, detail=detail, event_id=event_id
         )
-        self._seq += 1
-        self.trace.events.append(event)
-        self.trace.stages.append(
-            StageEvent(name=name, status=status, detail=detail)  # type: ignore[arg-type]
-        )
-        return event.event_id
+        self.end(event_id, status=status, detail=detail)
+        return event_id
+
+    def add_active(self, *, retrieval_ms: float = 0.0, generation_ms: float = 0.0) -> None:
+        self._retrieval_ms += retrieval_ms
+        self._generation_ms += generation_ms
+        self._active_ms += retrieval_ms + generation_ms
+
+    def instrumentation_error(self, sanitized: str) -> None:
+        self.trace.complete = False
+        message = sanitized.strip().splitlines()[0][:200] if sanitized else "instrumentation error"
+        if message not in self.trace.instrumentation_errors:
+            self.trace.instrumentation_errors.append(message)
 
     def model_call(
         self,
@@ -148,6 +215,7 @@ class TraceRecorder:
             parent_id=parent_id,
             status="completed",
             detail=f"{kind}:{call_id}",
+            event_id=call_id,
         )
         self.trace.generation_calls.append(
             ModelCallTrace(
@@ -203,17 +271,22 @@ class TraceRecorder:
             message=item.get("message"),
         )
         self.trace.tool_calls = list(self.trace.tool_calls or []) + [event]
-        self.event("tool_call", detail=f"{event.tool}:{event.trigger}")
+        parent = current_parent()
+        self.event(
+            "tool_call",
+            parent_id=parent,
+            detail=f"{event.tool}:{event.trigger}",
+        )
 
     def verification(self, attempt: VerificationAttemptTrace) -> None:
         self.trace.verification_attempts.append(attempt)
         self.event(
             "verification",
-            parent_id=attempt.parent_id,
+            parent_id=attempt.model_call_id,
             detail=attempt.decision,
         )
 
-    def sample_resources(self, label: str = "sample") -> None:
+    def sample_resources(self, label: str = "sample", scope: str = "process") -> None:
         resource = ResourceTrace()
         try:
             import torch
@@ -235,7 +308,9 @@ class TraceRecorder:
                 ["cuda_allocated", "cuda_reserved", "cuda_peak", "cuda_device_total"]
             )
         self.trace.resources = resource
-        self.trace.resource_samples.append({"label": label, **resource.model_dump()})
+        self.trace.resource_samples.append(
+            {"label": label, "scope": scope, **resource.model_dump()}
+        )
 
     def finish(
         self,
@@ -264,7 +339,47 @@ class TraceRecorder:
         self.trace.authorization = answer.authorization_summary
         self.trace.temporal = answer.temporal
         self.trace.status = status  # type: ignore[assignment]
+        total = self._active_ms
+        if total <= 0 and self.trace.retrieval is not None:
+            total = float(self.trace.retrieval.timing.duration_ms or 0.0)
         self.trace.run_timing = {
-            "active_ms": round((time.perf_counter() - self._started) * 1000, 3)
+            "retrieval_ms": round(self._retrieval_ms, 3),
+            "generation_ms": round(self._generation_ms, 3),
+            "active_ms": round(total, 3),
+            "elapsed_wall_ms": round(
+                (time.perf_counter() - self._wall_start) * 1000, 3
+            ),
         }
         return self.trace
+
+
+def _guarded(method):
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as error:  # noqa: BLE001 - instrumentation must not break inference
+            try:
+                self.instrumentation_error(
+                    f"{method.__name__} instrumentation failed: {type(error).__name__}"
+                )
+            except Exception:
+                pass
+            return None
+
+    return wrapper
+
+
+for _name in (
+    "event",
+    "begin",
+    "end",
+    "model_call",
+    "parse",
+    "retrieval_attempt",
+    "rerank",
+    "tool",
+    "verification",
+    "sample_resources",
+    "finish",
+):
+    setattr(TraceRecorder, _name, _guarded(getattr(TraceRecorder, _name)))
