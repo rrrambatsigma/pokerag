@@ -38,6 +38,7 @@ from pokerag.llm.execution import (
 )
 from pokerag.llm.stub import StubGenerator
 from pokerag.llm.sufficiency import TitleMatcher
+from pokerag.llm.trace_recorder import TraceRecorder
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
 from pokerag.retrieval.filters import MetadataFilter
@@ -345,9 +346,25 @@ def create_app(
                 if allows_filter(request.settings.variant)
                 else None
             )
-            answer, hits = engine.answer(
-                request.settings.variant, request.message, engine_filters
+            recorder = (
+                engine.start_trace(
+                    request.settings.variant, query_id=uuid.uuid4().hex
+                )
+                if request.include_trace
+                else None
             )
+            if hasattr(engine, "execute"):
+                result = engine.execute(
+                    request.settings.variant,
+                    request.message,
+                    engine_filters,
+                    recorder=recorder,
+                )
+                answer, hits = result.answer, list(result.hits)
+            else:
+                answer, hits = engine.answer(
+                    request.settings.variant, request.message, engine_filters
+                )
             refs = CitationBuilder.display_fallback(
                 answer, hits, enabled=not answer.abstained
             )
@@ -361,7 +378,14 @@ def create_app(
                 pending=False,
                 variant=request.settings.variant,
             )
-            return ChatResponse(message=message)
+            return ChatResponse(
+                message=message,
+                trace=(
+                    recorder.trace.model_dump(mode="json")
+                    if recorder is not None
+                    else None
+                ),
+            )
 
         filters = (
             _filter_from_model(request.settings.filter)
@@ -372,12 +396,38 @@ def create_app(
             RetrievalPipeline(pool.get, reranker, title_matcher()),
             app.state.generator_factory,
         )
+        if (
+            app.state.effective.corpus.get("index_version") is None
+            and app.state.effective.retrieval["mode"] != "off"
+        ):
+            strategy = str(app.state.effective.retrieval["strategy"])
+            retriever = pool.get(strategy)
+            app.state.effective = app.state.effective.model_copy(
+                update={
+                    "corpus": {
+                        **app.state.effective.corpus,
+                        "index_version": retriever.index_version,
+                    }
+                }
+            )
+        query_id = uuid.uuid4().hex
+        recorder = (
+            TraceRecorder(
+                variant=app.state.effective.variant,
+                canonical=app.state.effective.canonical,
+                effective_config=app.state.effective.model_dump(),
+                query_id=query_id,
+            )
+            if request.include_trace
+            else None
+        )
         result = pipeline.run(
             request.message,
             app.state.effective,
             gen,
             filters=filters,
-            query_id=uuid.uuid4().hex,
+            query_id=query_id,
+            recorder=recorder,
         )
         answer = result.answer
         refs = CitationBuilder.display_fallback(
@@ -417,6 +467,11 @@ def create_app(
             settings=request.settings,
             pending=False,
         )
-        return ChatResponse(message=message)
+        return ChatResponse(
+            message=message,
+            trace=(
+                recorder.trace.model_dump(mode="json") if recorder is not None else None
+            ),
+        )
 
     return app

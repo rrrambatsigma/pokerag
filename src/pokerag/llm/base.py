@@ -14,6 +14,7 @@ class Completion:
     text: str
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    call_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class Answer:
     authorization_summary: dict | None = None
     temporal: dict | None = None
     verification: dict | None = None
+    parse_mode: str | None = None
 
 
 class Generator(Protocol):

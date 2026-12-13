@@ -38,6 +38,8 @@ class CrossEncoderReranker:
             model_kwargs["torch_dtype"] = dtype
 
         self.name = config.model_id
+        self.device = target
+        self.dtype = "float32" if target.startswith("cpu") else config.dtype
         self._model = CrossEncoder(
             config.model_id,
             revision=config.revision,
@@ -46,8 +48,19 @@ class CrossEncoderReranker:
             max_length=1024,
         )
 
-    def rerank(self, query: str, hits: Sequence[Hit], top_k: int) -> list[Hit]:
+    def rerank(
+        self, query: str, hits: Sequence[Hit], top_k: int, *, observer=None
+    ) -> list[Hit]:
         if not hits:
+            if observer is not None:
+                observer(
+                    device=self.device,
+                    dtype=self.dtype,
+                    input_hits=list(hits),
+                    scores=[],
+                    sorted_full=[],
+                    selected=[],
+                )
             return []
         scores = self._model.predict(
             [(query, hit.text) for hit in hits],
@@ -55,11 +68,19 @@ class CrossEncoderReranker:
             show_progress_bar=False,
             convert_to_numpy=True,
         )
-        ranked = sorted(
-            zip(hits, scores, strict=True),
-            key=lambda pair: float(pair[1]),
-            reverse=True,
-        )[:top_k]
+        pairs = list(zip(hits, scores, strict=True))
+        sorted_pairs = sorted(pairs, key=lambda pair: float(pair[1]), reverse=True)
+        ranked_pairs = sorted_pairs[:top_k]
+        if observer is not None:
+            observer(
+                device=self.device,
+                dtype=self.dtype,
+                input_hits=list(hits),
+                scores=list(pairs),
+                sorted_full=list(sorted_pairs),
+                selected=list(ranked_pairs),
+            )
+        ranked = ranked_pairs
         return [
             replace(
                 hit,

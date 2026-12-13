@@ -22,6 +22,7 @@ from pokerag.llm.execution import (
 )
 from pokerag.llm.qwen import QwenGenerator
 from pokerag.llm.sufficiency import TitleMatcher
+from pokerag.llm.trace_recorder import TraceRecorder
 from pokerag.retrieval.config import RetrievalConfig
 from pokerag.retrieval.types import Hit
 
@@ -118,9 +119,24 @@ class VariantEngine:
         )
         return list(result.hits)
 
-    def execute(self, name: str, question: str, filters=None) -> ExecutionResult:
+    def start_trace(self, name: str, query_id: str | None = None) -> TraceRecorder:
+        config = self._config(name)
+        return TraceRecorder(
+            variant=config.variant,
+            canonical=config.canonical,
+            effective_config=config.model_dump(),
+            query_id=query_id,
+        )
+
+    def execute(
+        self, name: str, question: str, filters=None, recorder: TraceRecorder | None = None
+    ) -> ExecutionResult:
         return self._pipeline().run(
-            question, self._config(name), self._generator(name), filters=filters
+            question,
+            self._config(name),
+            self._generator(name),
+            filters=filters,
+            recorder=recorder,
         )
 
     def answer(

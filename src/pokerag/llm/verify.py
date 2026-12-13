@@ -24,6 +24,8 @@ from pokerag.llm.temporal import (
 )
 from pokerag.llm.tool_parser import render_tool_trace
 from pokerag.retrieval.types import Hit
+from pokerag.llm.trace_recorder import call_scope, current_recorder
+from pokerag.llm.trace import VerificationAttemptTrace
 
 SUPPORTED_FIELD = re.compile(r'"supported"\s*:\s*(true|false)', re.IGNORECASE)
 
@@ -34,6 +36,9 @@ class Verdict:
     reason: str
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    raw: str | None = None
+    parse_mode: str | None = None
+    call_id: str | None = None
 
 
 class Verifier(Protocol):
@@ -48,18 +53,22 @@ def parse_verdict(text: str) -> Verdict:
         supported = payload.get("supported")
         if isinstance(supported, str):
             supported = supported.strip().lower() == "true"
-        return Verdict(bool(supported), str(payload.get("reason") or "").strip())
+        return Verdict(
+            bool(supported), str(payload.get("reason") or "").strip(), parse_mode="json"
+        )
 
     match = SUPPORTED_FIELD.search(text)
     if match:
-        return Verdict(match.group(1).lower() == "true", text.strip()[:200])
+        return Verdict(
+            match.group(1).lower() == "true", text.strip()[:200], parse_mode="fields"
+        )
 
     lowered = text.lower()
     if "not supported" in lowered or "unsupported" in lowered:
-        return Verdict(False, text.strip()[:200])
+        return Verdict(False, text.strip()[:200], parse_mode="heuristic")
     if "supported" in lowered:
-        return Verdict(True, text.strip()[:200])
-    return Verdict(False, "unparseable verifier output")
+        return Verdict(True, text.strip()[:200], parse_mode="heuristic")
+    return Verdict(False, "unparseable verifier output", parse_mode="fallback")
 
 
 class QwenVerifier:
@@ -84,20 +93,31 @@ class QwenVerifier:
         tool_block = render_tool_trace(answer.tool_trace)
         if tool_block:
             user = user.rstrip() + "\n\n" + tool_block
-        completion = self._model.complete(
-            [
-                {"role": "system", "content": self._system},
-                {"role": "user", "content": user},
-            ],
-            max_new_tokens=256,
-            use_adapter=False,
-        )
+        with call_scope("verification"):
+            completion = self._model.complete(
+                [
+                    {"role": "system", "content": self._system},
+                    {"role": "user", "content": user},
+                ],
+                max_new_tokens=256,
+                use_adapter=False,
+            )
         verdict = parse_verdict(completion.text)
+        recorder = current_recorder()
+        if recorder is not None:
+            recorder.parse(
+                completion.call_id,
+                verdict.parse_mode,
+                {"supported": verdict.supported, "reason": verdict.reason},
+            )
         return Verdict(
             supported=verdict.supported,
             reason=verdict.reason,
             prompt_tokens=completion.prompt_tokens,
             completion_tokens=completion.completion_tokens,
+            raw=completion.text,
+            parse_mode=verdict.parse_mode,
+            call_id=completion.call_id,
         )
 
 
@@ -167,6 +187,27 @@ class VerifyingGenerator:
                 llm_supported=verdict.supported,
                 reason="; ".join(reasons),
             )
+            recorder = current_recorder()
+            if recorder is not None:
+                recorder.verification(
+                    VerificationAttemptTrace(
+                        attempt_id=f"ver-{repairs + 1}",
+                        parent_id=None,
+                        attempt=repairs + 1,
+                        model_call_id=verdict.call_id,
+                        candidate_answer=candidate.text,
+                        raw_verdict=verdict.raw,
+                        parse_mode=verdict.parse_mode,
+                        verdict={
+                            "supported": verdict.supported,
+                            "reason": verdict.reason,
+                        },
+                        temporal=temporal.as_dict(),
+                        tool_consistent=consistent,
+                        decision="accepted" if supported else "rejected",
+                        repair_index=repairs,
+                    )
+                )
             return report
 
         report = assess(answer)
@@ -180,15 +221,27 @@ class VerifyingGenerator:
             tool_block = render_tool_trace(answer.tool_trace)
             if tool_block:
                 user = user.rstrip() + "\n\n" + tool_block
-            completion: Completion = self._base.complete(
-                [
-                    {"role": "system", "content": self._system},
-                    {"role": "user", "content": user},
-                ]
-            )
+            with call_scope("repair"):
+                completion: Completion = self._base.complete(
+                    [
+                        {"role": "system", "content": self._system},
+                        {"role": "user", "content": user},
+                    ]
+                )
             prompt_tokens += completion.prompt_tokens or 0
             completion_tokens += completion.completion_tokens or 0
             repaired = parse_answer(completion.text, evidence)
+            recorder = current_recorder()
+            if recorder is not None:
+                recorder.parse(
+                    completion.call_id,
+                    repaired.parse_mode,
+                    {
+                        "answer": repaired.text,
+                        "citations": list(repaired.cited_chunk_ids),
+                        "abstain": repaired.abstained,
+                    },
+                )
             answer = Answer(
                 text=repaired.text,
                 cited_chunk_ids=repaired.cited_chunk_ids,

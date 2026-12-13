@@ -70,6 +70,12 @@ def main(argv: list[str] | None = None) -> int:
         help="device reranker; cpu disarankan saat GPU 4 GB",
     )
     parser.add_argument("--out-root", default="artifacts/runs")
+    parser.add_argument(
+        "--trace",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="tulis traces.jsonl detail eksekusi (default: mati)",
+    )
     parser.add_argument("--retrieval-config", default="configs/retrieval.v2.yaml")
     args = parser.parse_args(argv)
 
@@ -91,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         reranker_device=args.reranker_device,
         out_root=args.out_root,
         retrieval_config=args.retrieval_config,
+        trace_enabled=args.trace,
     )
     print(f"run: {run_dir}")
     print(f"predictions: {run_dir / 'predictions.jsonl'}")

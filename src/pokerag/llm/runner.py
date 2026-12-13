@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Protocol
 
 from pokerag.bench.manifest import (
+    new_run_id,
     ModelSpec,
     RequestRecord,
     SamplingSpec,
@@ -36,6 +37,7 @@ from pokerag.llm.execution import (
     pipeline_matcher,
 )
 from pokerag.llm.trace import ExecutionTrace
+from pokerag.llm.trace_recorder import TraceRecorder
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.pipeline import Retriever
 from pokerag.retrieval.rerank import CrossEncoderReranker
@@ -95,6 +97,7 @@ def run_variant(
     retriever: RetrieverLike | None = None,
     reranker: RerankerLike | None = None,
     trace_sink: dict[str, ExecutionTrace] | None = None,
+    trace_enabled: bool = False,
 ) -> Path:
     ladder_path = Path(ladder_path)
     ladder = load_ladder(ladder_path)
@@ -159,21 +162,45 @@ def run_variant(
 
     results: dict[str, RetrievalResult] = {}
     traces: dict[str, ExecutionTrace] = {}
+    recorders: dict[str, TraceRecorder] = {}
     retrieval_ms: dict[str, float] = {}
+    run_id = new_run_id(variant_name, run_index)
+    if trace_enabled:
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.reset_peak_memory_stats()
+        except Exception:
+            pass
     try:
         if retriever is not None and config.retrieval["mode"] != "off":
             retriever.search("warmup", mode=str(config.retrieval["mode"]), top_k=1)
         for query in ordered:
             started = time.perf_counter()
             filters = query.filters if config.retrieval["filter_allowed"] else None
-            result, trace = execution.retrieve_stage(
+            recorder = (
+                TraceRecorder(
+                    variant=config.variant,
+                    canonical=config.canonical,
+                    effective_config=config.model_dump(),
+                    run_id=run_id,
+                    query_id=query.query_id,
+                )
+                if trace_enabled
+                else None
+            )
+            result, trace_value = execution.retrieve_stage(
                 query.text,
                 config,
                 filters=filters,
                 query_id=query.query_id,
+                recorder=recorder,
             )
             results[query.query_id] = result
-            traces[query.query_id] = trace
+            traces[query.query_id] = trace_value
+            if recorder is not None:
+                recorders[query.query_id] = recorder
             retrieval_ms[query.query_id] = (time.perf_counter() - started) * 1000
     finally:
         if owns_retriever and retriever is not None:
@@ -185,6 +212,9 @@ def run_variant(
         reranker = None
         gc.collect()
         _free_cuda()
+        if trace_enabled:
+            for recorder in recorders.values():
+                recorder.sample_resources("after_retrieval_release")
 
     tool_registry = None
     if generator is None:
@@ -207,6 +237,7 @@ def run_variant(
         result = results[query.query_id]
         trace = traces[query.query_id]
         started = time.perf_counter()
+        recorder = recorders.get(query.query_id)
         answer, trace = execution.generate_stage(
             query.text,
             result,
@@ -214,6 +245,7 @@ def run_variant(
             config,
             trace=trace,
             query_id=query.query_id,
+            recorder=recorder,
         )
         generation_ms = (time.perf_counter() - started) * 1000
         if trace_sink is not None:
@@ -261,6 +293,30 @@ def run_variant(
                 cited_chunk_ids=answer.cited_chunk_ids,
             )
         )
+
+    trace_info = None
+    if trace_enabled and recorders:
+        trace_path = Path(out_root) / run_id / "traces.jsonl"
+        trace_path.parent.mkdir(parents=True, exist_ok=True)
+        body = "\n".join(
+            recorders[query.query_id].trace.model_dump_json()
+            for query in ordered
+            if query.query_id in recorders
+        )
+        trace_path.write_text(body + "\n", encoding="utf-8")
+        import hashlib
+
+        raw = trace_path.read_bytes()
+        trace_info = {
+            "enabled": True,
+            "schema": "v2",
+            "path": "traces.jsonl",
+            "count": sum(1 for query in ordered if query.query_id in recorders),
+            "bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    elif trace_enabled:
+        trace_info = {"enabled": True, "schema": "v2", "count": 0}
 
     adapter_path = factory.adapter_path(variant_name, seed)
     manifest = build_manifest(
@@ -330,6 +386,7 @@ def run_variant(
                 config.sufficiency.get("retry_factor") if config.sufficiency else None
             ),
             "sufficiency_retried": sum(1 for item in results.values() if item.retried),
+            "trace": trace_info,
             "adapter": variant.adapter.path,
             "adapter_path": adapter_path,
             "adapter_sha256": (

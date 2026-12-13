@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from collections.abc import Sequence
 from contextlib import contextmanager
 
@@ -100,12 +101,14 @@ def parse_answer(text: str, hits: Sequence[Hit]) -> Answer:
                 cited_chunk_ids=(),
                 abstained=True,
                 raw=text,
+                parse_mode="json",
             )
         return Answer(
             text=answer or cleaned,
             cited_chunk_ids=map_citations(numbers, hits),
             abstained=False,
             raw=text,
+            parse_mode="json",
         )
 
     fields = _extract_fields(cleaned)
@@ -121,6 +124,7 @@ def parse_answer(text: str, hits: Sequence[Hit]) -> Answer:
             cited_chunk_ids=() if abstained else map_citations(numbers, hits),
             abstained=abstained,
             raw=text,
+            parse_mode="fields",
         )
 
     numbers = [int(match) for match in BRACKET.findall(cleaned)]
@@ -130,6 +134,7 @@ def parse_answer(text: str, hits: Sequence[Hit]) -> Answer:
         cited_chunk_ids=() if abstained else map_citations(numbers, hits),
         abstained=abstained,
         raw=text,
+        parse_mode="raw",
     )
 
 
@@ -207,6 +212,8 @@ class QwenGenerator:
         self._use_evidence = use_evidence
         self._target = target
         self._has_adapter = adapter_path is not None
+        self._model_id = model.model_id
+        self._revision = model.revision
 
         self._tokenizer = AutoTokenizer.from_pretrained(
             model.model_id, revision=model.revision
@@ -272,11 +279,13 @@ class QwenGenerator:
 
         do_sample = self._sampling.temperature > 0
         self._torch.manual_seed(self._seed)
+        effective_new_tokens = max_new_tokens or self._sampling.max_new_tokens
+        started = time.perf_counter()
         with self._adapter.use(use_adapter):
             with self._torch.inference_mode():
                 output = self._model.generate(
                     **inputs,
-                    max_new_tokens=max_new_tokens or self._sampling.max_new_tokens,
+                    max_new_tokens=effective_new_tokens,
                     do_sample=do_sample,
                     temperature=self._sampling.temperature if do_sample else None,
                     top_p=self._sampling.top_p if do_sample else None,
@@ -286,10 +295,39 @@ class QwenGenerator:
         prompt_tokens = int(inputs["input_ids"].shape[1])
         completion_tokens = int(output.shape[1]) - prompt_tokens
         raw = self._tokenizer.decode(output[0][prompt_tokens:], skip_special_tokens=True)
+        call_id = None
+        try:
+            from pokerag.llm import trace_recorder
+
+            recorder = trace_recorder.current_recorder()
+            if recorder is not None:
+                call_id = recorder.model_call(
+                    kind=trace_recorder.current_kind(),
+                    messages=list(messages),
+                    raw_output=raw,
+                    model_id=self._model_id,
+                    revision=self._revision,
+                    tokenizer=getattr(self._tokenizer, "name_or_path", None),
+                    sampling={
+                        "temperature": self._sampling.temperature,
+                        "top_p": self._sampling.top_p,
+                        "seed": self._seed,
+                    },
+                    max_new_tokens=effective_new_tokens,
+                    adapter_available=self._has_adapter,
+                    adapter_requested=use_adapter,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    duration_ms=(time.perf_counter() - started) * 1000,
+                    parent_id=trace_recorder.current_parent(),
+                )
+        except Exception:
+            call_id = None
         return Completion(
             text=raw,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            call_id=call_id,
         )
 
     def generate(self, question: str, evidence: Sequence[Hit]) -> Answer:

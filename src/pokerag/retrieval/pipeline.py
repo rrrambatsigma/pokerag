@@ -99,6 +99,7 @@ class Retriever:
         mode: str = "hybrid",
         top_k: int | None = None,
         filters: MetadataFilter | None = None,
+        observer=None,
     ) -> list[Hit]:
         """Rank chunks for ``query``; ``mode`` is dense, bm25 or hybrid.
 
@@ -130,18 +131,46 @@ class Retriever:
         bm25_hits: list[RawHit] = []
         if mode in ("dense", "hybrid"):
             dense_hits = self._dense_retriever().search(query, dense_depth)
+            if observer is not None:
+                observer.dense(dense_depth, dense_hits)
         if mode in ("bm25", "hybrid"):
             bm25_hits = self._bm25_retriever().search(query, bm25_depth)
+            if observer is not None:
+                observer.bm25(bm25_depth, bm25_hits)
 
         if active_filter is not None:
+            dense_before = list(dense_hits)
+            bm25_before = list(bm25_hits)
             dense_hits = self._filter_raw(dense_hits, active_filter)
             bm25_hits = self._filter_raw(bm25_hits, active_filter)
+            if observer is not None:
+                if mode in ("dense", "hybrid"):
+                    observer.filtered(
+                        "dense",
+                        dense_before,
+                        dense_hits,
+                        [hit.chunk_id for hit in dense_hits],
+                    )
+                if mode in ("bm25", "hybrid"):
+                    observer.filtered(
+                        "bm25",
+                        bm25_before,
+                        bm25_hits,
+                        [hit.chunk_id for hit in bm25_hits],
+                    )
 
         if mode == "hybrid":
-            return self._from_fusion(dense_hits, bm25_hits, k)
+            hits, fused = self._from_fusion(dense_hits, bm25_hits, k, observer=observer)
+            if observer is not None:
+                observer.selected([hit.chunk_id for hit in fused[:k]])
+            return hits
         if mode == "dense":
-            return self._from_single(dense_hits, "dense", k)
-        return self._from_single(bm25_hits, "bm25", k)
+            hits = self._from_single(dense_hits, "dense", k)
+        else:
+            hits = self._from_single(bm25_hits, "bm25", k)
+        if observer is not None:
+            observer.selected([hit.chunk_id for hit in hits])
+        return hits
 
     def _filter_raw(
         self, hits: Sequence[RawHit], filters: MetadataFilter
@@ -173,18 +202,27 @@ class Retriever:
         ]
 
     def _from_fusion(
-        self, dense_hits: Sequence[RawHit], bm25_hits: Sequence[RawHit], top_k: int
-    ) -> list[Hit]:
+        self,
+        dense_hits: Sequence[RawHit],
+        bm25_hits: Sequence[RawHit],
+        top_k: int,
+        *,
+        observer=None,
+    ) -> tuple[list[Hit], list]:
         fused = rrf(
             [[hit.chunk_id for hit in dense_hits], [hit.chunk_id for hit in bm25_hits]],
             k=self.cfg.rrf_k,
             weights=self.cfg.weights,
             sources=["dense", "bm25"],
         )
-        return [
+        selected = fused[:top_k]
+        hits = [
             self._hit(item.chunk_id, score=item.score, rank=rank, source="hybrid", ranks=item.ranks)
-            for rank, item in enumerate(fused[:top_k], start=1)
+            for rank, item in enumerate(selected, start=1)
         ]
+        if observer is not None:
+            observer.fused(fused, selected)
+        return hits, selected
 
     def _hit(
         self,

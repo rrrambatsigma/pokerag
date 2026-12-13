@@ -21,6 +21,7 @@ from pokerag.llm.tool_parser import (
     render_tool_result,
 )
 from pokerag.retrieval.types import Hit
+from pokerag.llm.trace_recorder import call_scope, current_recorder
 from pokerag.tools.base import ToolCall, ToolResult
 from pokerag.tools.registry import ToolRegistry
 
@@ -102,7 +103,9 @@ class AgenticGenerator:
         budget_exhausted = False
 
         while True:
-            completion = self._base.complete(messages)
+            kind = "initial_generation" if calls == 0 and not traces else "tool_continuation"
+            with call_scope(kind):
+                completion = self._base.complete(messages)
             prompt_tokens += completion.prompt_tokens or 0
             completion_tokens += completion.completion_tokens or 0
 
@@ -111,8 +114,26 @@ class AgenticGenerator:
             except ToolParseError:
                 call = None
 
+            recorder = current_recorder()
+            if recorder is not None and call is not None:
+                recorder.parse(
+                    completion.call_id,
+                    "tool_call",
+                    {"tool": call.name, "arguments": dict(call.arguments)},
+                )
+
             if call is None:
                 answer = parse_answer(completion.text, evidence)
+                if recorder is not None:
+                    recorder.parse(
+                        completion.call_id,
+                        answer.parse_mode,
+                        {
+                            "answer": answer.text,
+                            "citations": list(answer.cited_chunk_ids),
+                            "abstain": answer.abstained,
+                        },
+                    )
                 if (
                     self._auto_temporal_repair
                     and self._temporal_checker is not None
@@ -148,13 +169,14 @@ class AgenticGenerator:
                             )
                             result = self._registry.execute(tool_name, arguments)
                             calls += 1
-                            traces.append(
-                                _trace(
-                                    ToolCall(name=tool_name, arguments=arguments),
-                                    result,
-                                    trigger=trigger,
-                                )
+                            entry = _trace(
+                                ToolCall(name=tool_name, arguments=arguments),
+                                result,
+                                trigger=trigger,
                             )
+                            traces.append(entry)
+                            if current_recorder() is not None:
+                                current_recorder().tool(entry)
                             doc_id = (result.data or {}).get("doc_id")
                             if isinstance(doc_id, str):
                                 cited_docs.append(doc_id)
@@ -200,7 +222,8 @@ class AgenticGenerator:
                 budget_exhausted = True
                 messages.append({"role": "assistant", "content": completion.text})
                 messages.append({"role": "user", "content": TOOL_BUDGET_EXHAUSTED})
-                final = self._base.complete(messages)
+                with call_scope("other"):
+                    final = self._base.complete(messages)
                 prompt_tokens += final.prompt_tokens or 0
                 completion_tokens += final.completion_tokens or 0
                 try:
@@ -219,6 +242,16 @@ class AgenticGenerator:
                         authorization_summary=self._summary(traces, True),
                     )
                 answer = parse_answer(final.text, evidence)
+                if recorder is not None:
+                    recorder.parse(
+                        final.call_id,
+                        answer.parse_mode,
+                        {
+                            "answer": answer.text,
+                            "citations": list(answer.cited_chunk_ids),
+                            "abstain": answer.abstained,
+                        },
+                    )
                 return self._final(
                     answer,
                     traces,
@@ -241,7 +274,10 @@ class AgenticGenerator:
                 seen_calls.add(signature)
                 result = self._registry.execute(call.name, call.arguments)
             calls += 1
-            traces.append(_trace(call, result))
+            entry = _trace(call, result)
+            traces.append(entry)
+            if current_recorder() is not None:
+                current_recorder().tool(entry)
             doc_id = (result.data or {}).get("doc_id")
             if isinstance(doc_id, str):
                 cited_docs.append(doc_id)

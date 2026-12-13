@@ -429,7 +429,7 @@ def test_trace_is_json_serializable() -> None:
     engine, _ = engine_with(SeqRetriever(), SeqReranker())
     result = engine.execute("B4", "What type is Cloyster?")
     payload = json.loads(result.trace.model_dump_json())
-    assert payload["trace_version"] == "v1"
+    assert payload["trace_version"] == "v2"
     assert payload["variant"] == "B4"
     assert payload["retrieval"]["final_evidence"][0]["chunk_id"] == "c1"
 
@@ -575,6 +575,10 @@ def test_runner_releases_retriever_and_reranker(tmp_path: Path) -> None:
 
 def test_prediction_schema_has_no_trace(tmp_path: Path) -> None:
     prediction, _ = runner_trace(tmp_path)
+    manifest = json.loads(
+        (tmp_path / "runs" / "B4-r00" / "manifest.json").read_text()
+    )
+    assert manifest["extra"]["trace"] is None
     keys = set(prediction) - {"_trace"}
     assert "trace" not in keys
     assert keys == {
@@ -594,3 +598,30 @@ def test_prediction_schema_has_no_trace(tmp_path: Path) -> None:
         "verification",
         "retrieval",
     }
+
+
+def test_effective_config_records_cpu_reranker_and_hashes() -> None:
+    ladder = load_ladder(LADDER)
+    retrieval = load_retrieval_config(SERVE)
+    prompts = load_prompt_set(
+        ROOT / ladder.configs["B4"].system_prompt,
+        ROOT / ladder.configs["B4"].user_prompt,
+    )
+    config = build_effective_config(
+        ladder=ladder,
+        variant_name="B4",
+        retrieval=retrieval,
+        root=ROOT,
+        prompts=prompts,
+        seed=ladder.sampling.seeds[0],
+        device=None,
+        load_in_4bit=False,
+        reranker_device="cpu",
+        retrieval_config_path=str(SERVE),
+    )
+    assert config.reranker["device"] == "cpu"
+    assert config.reranker["dtype"] == "float32"
+    assert config.retrieval["index_config_sha256"]
+    assert config.retrieval["retrieval_config_sha256"]
+    assert config.ladder_conformity == "overridden"
+    assert config.research_protocol == "not_assessed"
