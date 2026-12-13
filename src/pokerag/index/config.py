@@ -10,6 +10,7 @@ retrieval unit changes.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import yaml
@@ -138,5 +139,18 @@ class IndexConfig(StrictConfig):
 
 
 def load_index_config(path: Path) -> IndexConfig:
-    """Load and validate a YAML index config."""
-    return IndexConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    """Load and validate a YAML index config.
+
+    ``POKERAG_QDRANT_URL`` overrides the configured Qdrant endpoint, which lets
+    one file serve the native CLI (``127.0.0.1``) and Docker (``qdrant``) without
+    duplicating the embedding identity.
+    """
+    cfg = IndexConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    override = os.environ.get("POKERAG_QDRANT_URL")
+    if override:
+        cfg = cfg.model_copy(
+            update={
+                "qdrant": cfg.qdrant.model_copy(update={"url": override, "mode": "server"})
+            }
+        )
+    return cfg
