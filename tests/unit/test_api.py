@@ -82,6 +82,8 @@ def test_health_reports_index_and_generator() -> None:
     assert payload["index_version"] == "abc123"
     assert payload["generator"] == "stub"
     assert "off" in payload["modes"]
+    assert payload["qdrant"] == "embedded"
+    assert payload["dense_search"] == "exact"
 
 
 def test_search_returns_citations_with_metadata() -> None:

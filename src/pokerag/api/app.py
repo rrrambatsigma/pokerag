@@ -244,6 +244,7 @@ def create_app(
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         retriever = pool.get(cfg.strategy)
+        index_cfg = cfg.index_config()
         return HealthResponse(
             status="ok",
             snapshot=cfg.index_config().snapshot,
@@ -258,6 +259,10 @@ def create_app(
             filter=allows_filter(app.state.variant),
             sufficiency=bool(app.state.sufficiency),
             retry=bool(app.state.retrieval_retry),
+            qdrant=index_cfg.qdrant.url or "embedded",
+            dense_search=(
+                "exact" if cfg.dense_search.exact else "ann"
+            ),
         )
 
     @app.get("/api/search", response_model=SearchResponse)

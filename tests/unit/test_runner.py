@@ -158,6 +158,7 @@ def test_runner_writes_predictions_and_manifest(tmp_path: Path) -> None:
         "charEnd": 160,
     }
     assert manifest["mode"] == "dense"
+    assert manifest["extra"]["dense_search"] == "exact"
     assert manifest["index_version"] == "idx123"
     assert manifest["summary"]["requests"] == 1
     assert manifest["summary"]["tokens"]["input_total"] == 100

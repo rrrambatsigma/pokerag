@@ -21,6 +21,12 @@ class StrictConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DenseSearchConfig(StrictConfig):
+    """Dense search mode. Exact is the canonical research and serving mode."""
+
+    exact: bool = True
+
+
 class RetrievalConfig(StrictConfig):
     # Path to the index config that built the collections being queried. It is
     # reused on purpose: the embedder identity check compares against it, so a
@@ -33,6 +39,7 @@ class RetrievalConfig(StrictConfig):
     # Reciprocal-rank fusion constant: score = sum(weight / (k + rank)).
     rrf_k: int = 60
     weights: dict[str, float] = Field(default_factory=lambda: {"dense": 1.0, "bm25": 1.0})
+    dense_search: DenseSearchConfig = Field(default_factory=DenseSearchConfig)
     # Defaults for `pokerag-retrieve eval`.
     modes: list[str] = Field(default_factory=lambda: ["dense", "bm25", "hybrid"])
     ks: list[int] = Field(default_factory=lambda: [5, 10])

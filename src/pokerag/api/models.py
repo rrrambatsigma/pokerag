@@ -100,6 +100,8 @@ class HealthResponse(BaseModel):
     filter: bool = True
     sufficiency: bool = False
     retry: bool = False
+    qdrant: str = "embedded"
+    dense_search: str = "exact"
 
 
 def mode_for(settings: SettingsModel) -> str:

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from qdrant_client import QdrantClient
+from qdrant_client.http.models import SearchParams
 
 from pokerag.index.config import IndexConfig
 from pokerag.index.embedders import Embedder, make_embedder
@@ -26,12 +27,14 @@ class DenseRetriever:
         strategy: str,
         embedder: Embedder | None = None,
         client: QdrantClient | None = None,
+        exact: bool = True,
     ) -> None:
         self._cfg = cfg
         self._strategy = strategy
         self._embedder = embedder
         self._client = client
         self._owns_client = client is None
+        self._exact = exact
 
     @property
     def embedder(self) -> Embedder:
@@ -60,6 +63,7 @@ class DenseRetriever:
             vector,
             top_k=top_k,
             query_filter=query_filter,
+            query_params=SearchParams(exact=self._exact),
         )
         hits: list[RawHit] = []
         for point in points:

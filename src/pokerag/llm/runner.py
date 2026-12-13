@@ -413,6 +413,7 @@ def run_variant(
             "reranker_model": ladder.reranker.model_id if ladder.reranker else None,
             "reranker_revision": ladder.reranker.revision if ladder.reranker else None,
             "mode_override": mode,
+            "dense_search": "exact" if cfg.dense_search.exact else "ann",
             "load_in_4bit": load_in_4bit,
             "reranker_device": reranker_device,
             "filters": {

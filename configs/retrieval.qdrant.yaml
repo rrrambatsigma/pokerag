@@ -2,6 +2,10 @@
 index: configs/index.qdrant.yaml
 strategy: heading
 
+# Exact dense search is the canonical mode. Set false only to measure ANN.
+dense_search:
+  exact: true
+
 top_dense: 20
 top_bm25: 20
 top_k: 5

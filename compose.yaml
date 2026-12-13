@@ -23,13 +23,13 @@ services:
       HOME: /tmp
       HF_HOME: /models/huggingface
       POKERAG_QDRANT_URL: http://qdrant:6333
-      POKERAG_CONFIG: ${POKERAG_CONFIG:-configs/retrieval.serve.yaml}
+      POKERAG_CONFIG: ${POKERAG_CONFIG:-configs/retrieval.qdrant.yaml}
       POKERAG_VARIANT: ${POKERAG_VARIANT:-B4}
       HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
     command:
       - pokerag-api
       - --config
-      - ${POKERAG_CONFIG:-configs/retrieval.serve.yaml}
+      - ${POKERAG_CONFIG:-configs/retrieval.qdrant.yaml}
       - --variant
       - ${POKERAG_VARIANT:-B4}
       - --host
@@ -62,7 +62,7 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${POKERAG_FRONTEND_PORT:-8080}:80"
+      - "127.0.0.1:${POKERAG_FRONTEND_PORT:-8090}:80"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 30s

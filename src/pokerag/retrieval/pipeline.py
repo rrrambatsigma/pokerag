@@ -55,7 +55,13 @@ class Retriever:
         self.manifest = verify_manifest(self.index, self.strategy)
         self.table = table if table is not None else load_chunks(self.index, self.strategy)
         self._doc_meta = doc_meta
-        self._dense = DenseRetriever(self.index, self.strategy, embedder=embedder, client=client)
+        self._dense = DenseRetriever(
+            self.index,
+            self.strategy,
+            embedder=embedder,
+            client=client,
+            exact=self.cfg.dense_search.exact,
+        )
         self._bm25: Bm25Retriever | None = None
         self._dense_checked = False
         self._bm25_checked = False

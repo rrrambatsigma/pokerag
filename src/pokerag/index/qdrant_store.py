@@ -66,6 +66,7 @@ def search_dense(
     vector: Sequence[float],
     top_k: int = 10,
     query_filter=None,
+    query_params=None,
 ) -> list[ScoredPoint]:
     """Nearest neighbours for one query vector, highest score first."""
     if top_k < 1:
@@ -76,6 +77,7 @@ def search_dense(
             query=list(vector),
             limit=top_k,
             query_filter=query_filter,
+            search_params=query_params,
         ).points
     )
 

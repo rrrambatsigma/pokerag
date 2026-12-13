@@ -153,36 +153,40 @@ def load_parity_module():
     return module
 
 
+def ranked(pairs):
+    return [{"chunk_id": chunk_id, "score": score} for chunk_id, score in pairs]
+
+
 def test_parity_accepts_identical_ranking() -> None:
     module = load_parity_module()
-    left = [("c1", 0.9), ("c2", 0.8), ("c3", 0.7)]
-    result = module.compare_ranked(left, left, 1e-6)
+    left = ranked([("c1", 0.9), ("c2", 0.8), ("c3", 0.7)])
+    result = module.compare_lists(left, left, 1e-6)
     assert result["ok"] is True
     assert result["ties"] == 0
 
 
 def test_parity_allows_tie_reorder_only() -> None:
     module = load_parity_module()
-    left = [("c1", 0.8), ("c2", 0.8), ("c3", 0.7)]
-    right = [("c2", 0.8), ("c1", 0.8), ("c3", 0.7)]
-    result = module.compare_ranked(left, right, 1e-6)
+    left = ranked([("c1", 0.8), ("c2", 0.8), ("c3", 0.7)])
+    right = ranked([("c2", 0.8), ("c1", 0.8), ("c3", 0.7)])
+    result = module.compare_lists(left, right, 1e-6)
     assert result["ok"] is True
     assert result["ties"] == 1
 
 
 def test_parity_rejects_substantive_reorder() -> None:
     module = load_parity_module()
-    left = [("c1", 0.9), ("c2", 0.8)]
-    right = [("c2", 0.8), ("c1", 0.9)]
-    result = module.compare_ranked(left, right, 1e-6)
+    left = ranked([("c1", 0.9), ("c2", 0.8)])
+    right = ranked([("c2", 0.8), ("c1", 0.9)])
+    result = module.compare_lists(left, right, 1e-6)
     assert result["ok"] is False
 
 
 def test_parity_rejects_score_drift() -> None:
     module = load_parity_module()
-    left = [("c1", 0.9)]
-    right = [("c1", 0.7)]
-    result = module.compare_ranked(left, right, 1e-6)
+    left = ranked([("c1", 0.9)])
+    right = ranked([("c1", 0.7)])
+    result = module.compare_lists(left, right, 1e-6)
     assert result["ok"] is False
 
 
@@ -223,3 +227,63 @@ def test_compose_uses_artifact_and_hf_mounts() -> None:
     assert any(item.startswith("./artifacts:/app/artifacts") for item in volumes)
     assert any("HF_CACHE_DIR" in item for item in volumes)
     assert "user" in compose["services"]["backend"]
+
+
+def test_env_override_ignored_for_embedded_config(monkeypatch) -> None:
+    monkeypatch.setenv("POKERAG_QDRANT_URL", "http://qdrant:6333")
+    cfg = load_index_config(ROOT / "configs/index.serve.yaml")
+    assert cfg.qdrant.mode == "local"
+    assert cfg.qdrant.url is None
+
+
+def test_dense_search_mode_is_typed() -> None:
+    from pokerag.retrieval.config import RetrievalConfig
+
+    exact = RetrievalConfig.model_validate({"dense_search": {"exact": True}})
+    ann = RetrievalConfig.model_validate({"dense_search": {"exact": False}})
+    assert exact.dense_search.exact is True
+    assert ann.dense_search.exact is False
+
+
+def test_dense_retriever_forwards_exact_search() -> None:
+    from qdrant_client.http.models import ScoredPoint
+
+    from pokerag.retrieval.config import RetrievalConfig
+    from pokerag.retrieval.dense import DenseRetriever
+
+    class FakeEmbedder:
+        def embed_query(self, query: str) -> list[float]:
+            return [0.1, 0.2]
+
+    class FakeClient:
+        def __init__(self) -> None:
+            self.calls: list[object] = []
+
+        def query_points(self, **kwargs):
+            self.calls.append(kwargs.get("search_params"))
+
+            class Result:
+                points = [
+                    ScoredPoint(id=0, version=0, score=0.9, payload={"chunk_id": "c1"})
+                ]
+
+            return Result()
+
+    cfg = RetrievalConfig.model_validate({"dense_search": {"exact": True}})
+    client = FakeClient()
+    retriever = DenseRetriever(
+        cfg.index_config(), "heading", embedder=FakeEmbedder(), client=client
+    )
+    retriever.search_vector([0.1, 0.2], 5)
+    assert client.calls[0].exact is True
+
+    client_ann = FakeClient()
+    retriever_ann = DenseRetriever(
+        cfg.index_config(),
+        "heading",
+        embedder=FakeEmbedder(),
+        client=client_ann,
+        exact=False,
+    )
+    retriever_ann.search_vector([0.1, 0.2], 5)
+    assert client_ann.calls[0].exact is False

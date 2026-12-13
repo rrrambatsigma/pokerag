@@ -35,7 +35,7 @@ cp .env.example .env
 | Variabel | Arti |
 | --- | --- |
 | `POKERAG_VARIANT` | Varian API, default `B4` (fp16) |
-| `POKERAG_FRONTEND_PORT` | Port host frontend, default `8080` |
+| `POKERAG_FRONTEND_PORT` | Port host frontend, default `8090` |
 | `POKERAG_UID`, `POKERAG_GID` | UID/GID host agar `artifacts/` tidak jadi milik root |
 | `HF_CACHE_DIR` | Path absolut cache Hugging Face di host |
 | `HF_HUB_OFFLINE` | `1` untuk memaksa cache lokal |
@@ -88,24 +88,35 @@ Nyalakan semuanya:
 docker compose up -d
 ```
 
-Frontend di `http://127.0.0.1:8080`, API di `http://127.0.0.1:8000`,
+Frontend di `http://127.0.0.1:8090`, API di `http://127.0.0.1:8000`,
 Qdrant di `http://127.0.0.1:6333`.
 
-Default Compose masih memakai retrieval embedded
-(`configs/retrieval.serve.yaml`). Qdrant Server sudah berjalan dan koleksinya
-sudah dimigrasi, tetapi belum dipakai sampai hasil parity disetujui. Setelah
-disetujui:
+Default Compose memakai `configs/retrieval.qdrant.yaml` dengan exact dense
+search terhadap Qdrant Server. ANN tetap bisa dipilih dengan mengubah
+`dense_search.exact` menjadi `false` pada file itu; HNSW tidak diubah dan bukan
+default.
 
-```bash
-sed -i 's/^POKERAG_CONFIG=.*/POKERAG_CONFIG=configs\/retrieval.qdrant.yaml/' .env
-docker compose up -d backend
-```
-
-CLI native bisa langsung menguji server:
+CLI native memakai server yang sama:
 
 ```bash
 uv run pokerag-retrieve --config configs/retrieval.qdrant.yaml check
 ```
+
+Fallback embedded (Qdrant lokal di dalam container):
+
+```bash
+POKERAG_CONFIG=configs/retrieval.serve.yaml \
+  docker compose up -d --force-recreate backend
+```
+
+Atau native:
+
+```bash
+uv run pokerag-api --config configs/retrieval.serve.yaml --variant B4
+```
+
+Jangan menjalankan backend server dan CLI embedded bersamaan; Qdrant local
+mengunci direktori.
 
 ## Startup berikutnya
 
@@ -142,22 +153,6 @@ Override ini menghapus permintaan GPU (`gpus: !reset []`), mengosongkan
 index tidak berubah. Model fp16 di CPU akan lambat; ini untuk validasi
 fungsional, bukan pengukuran.
 
-## Fallback embedded
-
-Konfigurasi lama tetap utuh. Untuk memakai database embedded:
-
-```bash
-# native
-uv run pokerag-api --config configs/retrieval.serve.yaml --variant B4
-
-# container sekali jalan
-docker compose run --rm --service-ports backend \
-  pokerag-api --config configs/retrieval.serve.yaml --variant B4
-```
-
-Jangan menjalankan backend server dan CLI embedded bersamaan; Qdrant local
-mengunci direktori.
-
 ## Notebook native
 
 ```bash
@@ -184,6 +179,6 @@ hanya berjalan di Colab; sel lain berjalan di Jupyter host.
 | `Qdrant belum siap` | Container qdrant belum listen; cek `docker compose ps` dan port 6333 |
 | `selisih vektor ... melebihi toleransi` | Target tidak identik; jangan hapus otomatis, periksa lalu migrasi ulang dengan `--recreate` hanya setelah aman |
 | `id set tidak lengkap` | Migrasi terputus; jalankan ulang migrasi, bukan skip |
-| Hybrid berbeda dari embedded | HNSW server approximate; exact dense tetap wajib lulus. Jangan ubah parameter ANN tanpa persetujuan |
+| Hybrid berbeda dari embedded | Pastikan `dense_search.exact: true`; ANN approximate hanya untuk eksperimen |
 | Berkas artifacts milik root | Pastikan `POKERAG_UID`/`POKERAG_GID` sama dengan `id -u`/`id -g` |
 | OOM GPU | Turunkan varian atau jalankan `--load-in-4bit`; kualitas turun (ADR-0019) |

@@ -480,13 +480,14 @@ docker compose run --rm backend python scripts/check_qdrant_parity.py \
 docker compose up -d
 ```
 
-Frontend `http://127.0.0.1:8080`, API `http://127.0.0.1:8000`. Backend saja:
+Frontend `http://127.0.0.1:8090`, API `http://127.0.0.1:8000`. Backend saja:
 `docker compose up -d backend`. Override CPU:
 `docker compose -f compose.yaml -f compose.cpu.yaml up -d backend`.
 
-Default Compose masih memakai retrieval embedded sampai parity Qdrant Server
-disetujui. Untuk mengaktifkan server, set `POKERAG_CONFIG` ke
-`configs/retrieval.qdrant.yaml` setelah `scripts/check_qdrant_parity.py` lulus.
+Default Compose memakai Qdrant Server dengan exact dense search
+(`configs/retrieval.qdrant.yaml`). ANN hanya dipilih eksplisit lewat
+`dense_search.exact: false`. Fallback embedded:
+`POKERAG_CONFIG=configs/retrieval.serve.yaml docker compose up -d --force-recreate backend`.
 
 Jupyter tetap native:
 

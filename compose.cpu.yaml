@@ -6,7 +6,7 @@ services:
     command:
       - pokerag-api
       - --config
-      - ${POKERAG_CONFIG:-configs/retrieval.serve.yaml}
+      - ${POKERAG_CONFIG:-configs/retrieval.qdrant.yaml}
       - --variant
       - ${POKERAG_VARIANT:-B4}
       - --device

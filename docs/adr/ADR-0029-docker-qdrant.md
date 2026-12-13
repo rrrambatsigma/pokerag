@@ -32,13 +32,13 @@ Kebutuhan yang disetujui:
 2. **Backend memakai Python 3.11 slim dan `uv sync --frozen --extra gpu`**, jadi
    versi PyTorch dan dependensi lain sama dengan `uv.lock`. GPU diberikan lewat
    `gpus: all`; CPU override memakai `compose.cpu.yaml` dengan `gpus: !reset []`.
-3. **Qdrant Server disiapkan untuk retrieval, tetapi belum menjadi default.**
+3. **Qdrant Server dengan exact dense search adalah konfigurasi kanonik.**
    Endpoint diatur di `configs/index.qdrant.yaml` (`http://127.0.0.1:6333`) dan
-   dapat dioverride `POKERAG_QDRANT_URL` (Docker memakai `http://qdrant:6333`).
-   Compose default tetap memakai `configs/retrieval.serve.yaml` sampai parity
-   pipeline disetujui; setelah lulus, set `POKERAG_CONFIG` ke
-   `configs/retrieval.qdrant.yaml`. Identitas embedder, snapshot, dan manifest
-   tidak berubah.
+   dapat dioverride `POKERAG_QDRANT_URL` hanya untuk konfigurasi bermode server
+   (Docker memakai `http://qdrant:6333`). Compose default memakai
+   `configs/retrieval.qdrant.yaml` dengan `dense_search.exact: true`. ANN tetap
+   tersedia dengan mengubah flag itu menjadi `false`, tetapi bukan default.
+   Identitas embedder, snapshot, dan manifest tidak berubah.
 4. **Migrasi tanpa embedding ulang** lewat `scripts/migrate_qdrant.py`. Sumber
    embedded disalin ke direktori staging sebelum dibuka, lalu id, payload, dan
    vektor disalin apa adanya. Koleksi target yang sudah ada hanya dilewati
@@ -62,10 +62,22 @@ Kebutuhan yang disetujui:
   membangun index, atau melatih model.
 - Menjalankan backend dan CLI native bersamaan pada database embedded akan
   berebut lock. Gunakan Qdrant Server untuk penggunaan bersamaan.
-- Exact dense wajib identik dan itu yang membuktikan integritas migrasi.
-  Pencarian normal memakai HNSW sehingga dapat berbeda dari brute force
-  embedded; perbedaan dilaporkan dan konfigurasi embedded dipertahankan sampai
-  parameter ANN atau penerimaan selisih diputuskan.
+- Exact search menambah latensi dibanding ANN. Pada 30 query dev, p50 dense
+  exact 13,0 ms (fixed), 18,0 ms (heading), dan 16,1 ms (hierarchical) di mesin
+  pengujian. Angka ini diagnostik migrasi, bukan benchmark final.
+- Exact dense bersifat kanonik karena embedded Qdrant melakukan brute force.
+  Parity diuji pada 30 query dev untuk tiga strategi, dense, BM25, hybrid,
+  reranked top-5, dan 14 query dev ber-filter. Hasil exact: seluruh daftar
+  peringkat dan skor identik dalam toleransi 1e-6.
+- ANN tidak dipakai sebagai default karena HNSW approximate menghasilkan
+  perbedaan peringkat pada 2 dari 30 query (RRF hingga 6,1e-03). Laporan ANN
+  lama disimpan terpisah sebagai `artifacts/reports/qdrant-parity-ann.json`.
+- Toleransi skor dense tetap 1e-6. Reranker memakai toleransi terpisah yang
+  diturunkan dari inferensi berulang pada kandidat dan urutan yang sama; pada
+  pengujian ini variasi 0,0 sehingga toleransi tetap 1e-6. Peringkat dan id
+  evidence wajib identik.
+- Konfigurasi embedded dipertahankan sebagai fallback, dan override endpoint
+  tidak boleh mengubah konfigurasi embedded menjadi server.
 
 ## Alternatif yang ditolak
 

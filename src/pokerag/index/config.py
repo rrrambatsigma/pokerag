@@ -147,7 +147,7 @@ def load_index_config(path: Path) -> IndexConfig:
     """
     cfg = IndexConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
     override = os.environ.get("POKERAG_QDRANT_URL")
-    if override:
+    if override and cfg.qdrant.mode == "server":
         cfg = cfg.model_copy(
             update={
                 "qdrant": cfg.qdrant.model_copy(update={"url": override, "mode": "server"})
