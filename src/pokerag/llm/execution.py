@@ -424,60 +424,75 @@ class RetrievalPipeline:
         attempt_started = time.perf_counter()
 
         observe = recorder is not None
-        subquery_traces, candidates, dropped = self._collect(
-            subqueries,
-            mode,
-            candidate_k,
-            search_kwargs,
-            retriever,
-            config,
-            attempt=1,
-            observe=observe,
-        )
-        dedup_kept = len(candidates)
-        dedup_dropped = len(dropped)
-        rerank_trace = None
-        reranked_hits = None
-        if config.reranker is not None and self._reranker is not None:
-            rerank_trace = self._rerank(
-                question, candidates, top_k, attempt=1, initial=True, observe=observe
+        try:
+            subquery_traces, candidates, dropped = self._collect(
+                subqueries,
+                mode,
+                candidate_k,
+                search_kwargs,
+                retriever,
+                config,
+                attempt=1,
+                observe=observe,
             )
-            hits = self._last_reranked
-            reranked_hits = list(hits)
-        else:
-            hits = candidates[:top_k]
-
-        score: float | None = None
-        titles: tuple[str, ...] = tuple()
-        attempts: list[SufficiencyAttempt] = []
-        retried = False
-        retry_new: list[str] = []
-        pending_second = None
-        if use_sufficiency:
-            score, titles = evidence_sufficiency(hits, self._matcher, question=question)
-            attempts.append(
-                SufficiencyAttempt(
-                    attempt=1, score=score, threshold=threshold, sufficient=score >= threshold
+            dedup_kept = len(candidates)
+            dedup_dropped = len(dropped)
+            rerank_trace = None
+            reranked_hits = None
+            if config.reranker is not None and self._reranker is not None:
+                rerank_trace = self._rerank(
+                    question, candidates, top_k, attempt=1, initial=True, observe=observe
                 )
-            )
+                hits = self._last_reranked
+                reranked_hits = list(hits)
+            else:
+                hits = candidates[:top_k]
 
-        first = RetrievalAttemptTrace(
-            attempt_id="ret-1",
-            attempt=1,
-            reason="initial",
-            requested_candidates=candidate_k,
-            subqueries=subquery_traces,
-            dedup_kept=dedup_kept,
-            dedup_dropped=dedup_dropped,
-            dedup_dropped_ids=dropped,
-            rerank=rerank_trace,
-            sufficiency=score,
-            titles=list(titles) if use_sufficiency else None,
-            threshold=threshold if use_sufficiency else None,
-            retry_triggered=False,
-            final_evidence=_candidate_trace(hits),
-            timing=StageTiming(duration_ms=round((time.perf_counter() - attempt_started) * 1000, 3)),
-        )
+            score: float | None = None
+            titles: tuple[str, ...] = tuple()
+            attempts: list[SufficiencyAttempt] = []
+            retried = False
+            retry_new: list[str] = []
+            pending_second = None
+            if use_sufficiency:
+                score, titles = evidence_sufficiency(
+                    hits, self._matcher, question=question
+                )
+                attempts.append(
+                    SufficiencyAttempt(
+                        attempt=1,
+                        score=score,
+                        threshold=threshold,
+                        sufficient=score >= threshold,
+                    )
+                )
+
+            first = RetrievalAttemptTrace(
+                attempt_id="ret-1",
+                attempt=1,
+                reason="initial",
+                requested_candidates=candidate_k,
+                subqueries=subquery_traces,
+                dedup_kept=dedup_kept,
+                dedup_dropped=dedup_dropped,
+                dedup_dropped_ids=dropped,
+                rerank=rerank_trace,
+                sufficiency=score,
+                titles=list(titles) if use_sufficiency else None,
+                threshold=threshold if use_sufficiency else None,
+                retry_triggered=False,
+                final_evidence=_candidate_trace(hits),
+                timing=StageTiming(
+                    duration_ms=round((time.perf_counter() - attempt_started) * 1000, 3)
+                ),
+            )
+        except Exception as error:
+            if recorder is not None and first_event is not None:
+                recorder.end(first_event, status="error", detail=str(error))
+            raise
+
+        if recorder is not None and first_event is not None:
+            recorder.end(first_event, detail=first.attempt_id)
 
         if (
             use_sufficiency
@@ -488,79 +503,83 @@ class RetrievalPipeline:
             and self._reranker is not None
         ):
             retried = True
-            retry_started = time.perf_counter()
-            retry_traces, wider, retry_dropped = self._collect(
-                subqueries,
-                mode,
-                int(candidate_k * factor),
-                search_kwargs,
-                retriever,
-                config,
-                known_ids={hit.chunk_id for hit in candidates},
-                attempt=2,
-                observe=observe,
+            retry_event = (
+                recorder.begin("retrieval_attempt", parent_id=current_parent())
+                if recorder is not None
+                else None
             )
-            retry_new = [hit.chunk_id for hit in wider]
-            retry_hits = None
-            retry_rerank = None
-            if wider:
-                combined = list(candidates) + list(wider)
-                retry_rerank = self._rerank(
-                    question,
-                    combined,
-                    top_k,
+            retry_started = time.perf_counter()
+            try:
+                retry_traces, wider, retry_dropped = self._collect(
+                    subqueries,
+                    mode,
+                    int(candidate_k * factor),
+                    search_kwargs,
+                    retriever,
+                    config,
+                    known_ids={hit.chunk_id for hit in candidates},
                     attempt=2,
-                    initial=False,
                     observe=observe,
                 )
-                hits = self._last_reranked
-                retry_hits = list(hits)
-                score, titles = evidence_sufficiency(
-                    hits, self._matcher, question=question
-                )
-                attempts.append(
-                    SufficiencyAttempt(
+                retry_new = [hit.chunk_id for hit in wider]
+                retry_hits = None
+                retry_rerank = None
+                if wider:
+                    combined = list(candidates) + list(wider)
+                    retry_rerank = self._rerank(
+                        question,
+                        combined,
+                        top_k,
                         attempt=2,
-                        score=score,
-                        threshold=threshold,
-                        sufficient=score >= threshold,
+                        initial=False,
+                        observe=observe,
                     )
+                    hits = self._last_reranked
+                    retry_hits = list(hits)
+                    score, titles = evidence_sufficiency(
+                        hits, self._matcher, question=question
+                    )
+                    attempts.append(
+                        SufficiencyAttempt(
+                            attempt=2,
+                            score=score,
+                            threshold=threshold,
+                            sufficient=score >= threshold,
+                        )
+                    )
+                second = RetrievalAttemptTrace(
+                    attempt_id="ret-2",
+                    attempt=2,
+                    reason="retry",
+                    requested_candidates=int(candidate_k * factor),
+                    subqueries=retry_traces,
+                    dedup_kept=len(wider),
+                    dedup_dropped=len(retry_dropped),
+                    dedup_dropped_ids=retry_dropped,
+                    rerank=retry_rerank,
+                    sufficiency=score if wider else None,
+                    titles=list(titles) if wider and use_sufficiency else None,
+                    threshold=threshold if use_sufficiency else None,
+                    retry_triggered=False,
+                    retry_new_candidates=retry_new,
+                    final_evidence=_candidate_trace(retry_hits if retry_hits else hits),
+                    timing=StageTiming(
+                        duration_ms=round((time.perf_counter() - retry_started) * 1000, 3)
+                    ),
                 )
-            second = RetrievalAttemptTrace(
-                attempt_id="ret-2",
-                attempt=2,
-                reason="retry",
-                requested_candidates=int(candidate_k * factor),
-                subqueries=retry_traces,
-                dedup_kept=len(wider),
-                dedup_dropped=len(retry_dropped),
-                dedup_dropped_ids=retry_dropped,
-                rerank=retry_rerank,
-                sufficiency=score if wider else None,
-                titles=list(titles) if wider and use_sufficiency else None,
-                threshold=threshold if use_sufficiency else None,
-                retry_triggered=False,
-                retry_new_candidates=retry_new,
-                final_evidence=_candidate_trace(retry_hits if retry_hits else hits),
-                timing=StageTiming(
-                    duration_ms=round((time.perf_counter() - retry_started) * 1000, 3)
-                ),
-            )
+            except Exception as error:
+                if recorder is not None and retry_event is not None:
+                    recorder.end(retry_event, status="error", detail=str(error))
+                raise
+            if recorder is not None and retry_event is not None:
+                recorder.end(retry_event, detail=second.attempt_id)
             first.retry_triggered = True
             pending_second = second
-            if recorder is not None:
-                recorder.end(first_event, detail=first.attempt_id)
-                retry_event = recorder.begin(
-                    "retrieval_attempt", parent_id=current_parent()
-                )
-                recorder.end(retry_event, detail=second.attempt_id)
         elif use_sufficiency:
             first.retry_triggered = False
             first.retry_new_candidates = []
 
         if recorder is not None:
-            if first_event is not None and pending_second is None:
-                recorder.end(first_event, detail=first.attempt_id)
             recorder.retrieval_attempt(first)
             if pending_second is not None:
                 recorder.retrieval_attempt(pending_second)
@@ -1010,7 +1029,10 @@ class ExecutionPipeline:
             trace.error = str(error)
             trace.stages.append(StageEvent(name="retrieval", status="error", detail=str(error)))
             if recorder is not None:
-                recorder.event("retrieval", status="error", detail=str(error))
+                if retrieval_event is not None:
+                    recorder.end(retrieval_event, status="error", detail=str(error))
+                else:
+                    recorder.event("retrieval", status="error", detail=str(error))
             raise
         mode = str(config.retrieval["mode"])
         trace.stages.append(

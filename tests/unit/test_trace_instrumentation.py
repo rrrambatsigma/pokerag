@@ -709,3 +709,110 @@ def test_instrumentation_error_marks_trace_incomplete() -> None:
     recorder.instrumentation_error("model_call instrumentation failed: RuntimeError")
     assert recorder.trace.complete is False
     assert recorder.trace.instrumentation_errors
+
+
+class FailingRetriever(TracingRetriever):
+    def __init__(self, fail_on: str) -> None:
+        super().__init__()
+        self.fail_on = fail_on
+
+    def search(self, query, mode="hybrid", top_k=5, filters=None, observer=None):
+        if self.fail_on == "initial" or (self.fail_on == "retry" and top_k > 20):
+            raise RuntimeError("retrieval down")
+        return super().search(query, mode, top_k, filters, observer)
+
+
+class DelayedRetriever(TracingRetriever):
+    def __init__(self) -> None:
+        super().__init__()
+        self.phase = 0
+
+    def search(self, query, mode="hybrid", top_k=5, filters=None, observer=None):
+        import time as clock
+
+        self.phase += 1
+        clock.sleep(0.06 if top_k <= 20 else 0.12)
+        return super().search(query, mode, top_k, filters, observer)
+
+
+def test_attempt_event_durations_follow_attempt_traces() -> None:
+    ladder, prompts, config = config_for("B4")
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=FakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: DelayedRetriever(),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    recorder = engine.start_trace("B4")
+    engine.execute("B4", "What type is Cloyster?", recorder=recorder)
+
+    events = [event for event in recorder.trace.events if event.name == "retrieval_attempt"]
+    attempts = recorder.trace.attempts
+    assert len(events) == len(attempts) == 2
+    assert events[0].seq < events[1].seq
+    for event, attempt in zip(events, attempts):
+        assert event.status == "completed"
+        assert abs((event.timing.duration_ms or 0) - (attempt.timing.duration_ms or 0)) < 20
+    assert (events[1].timing.duration_ms or 0) > (events[0].timing.duration_ms or 0)
+
+
+def test_initial_retrieval_failure_closes_open_events() -> None:
+    ladder, prompts, config = config_for("B4")
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=FakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: FailingRetriever("initial"),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    recorder = engine.start_trace("B4")
+    with __import__("pytest").raises(RuntimeError):
+        engine.execute("B4", "What type is Cloyster?", recorder=recorder)
+
+    statuses = {(event.name, event.status) for event in recorder.trace.events}
+    assert ("retrieval", "error") in statuses
+    assert ("retrieval_attempt", "error") in statuses
+    assert all(event.status != "running" for event in recorder.trace.events)
+    assert sum(1 for event in recorder.trace.events if event.name == "retrieval") == 1
+
+
+def test_retry_failure_closes_retry_attempt_event() -> None:
+    ladder, prompts, config = config_for("B4")
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=FakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: FailingRetriever("retry"),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    recorder = engine.start_trace("B4")
+    with __import__("pytest").raises(RuntimeError):
+        engine.execute("B4", "What type is Cloyster?", recorder=recorder)
+
+    attempts = [event for event in recorder.trace.events if event.name == "retrieval_attempt"]
+    assert [event.status for event in attempts] == ["completed", "error"]
+    assert all(event.status != "running" for event in recorder.trace.events)
+    assert any(event.name == "retrieval" and event.status == "error" for event in recorder.trace.events)
+
+
+def test_no_unfinished_events_after_success() -> None:
+    ladder, prompts, config = config_for("B4")
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(SERVE),
+        base=FakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: TracingRetriever(),
+        reranker=TracingReranker(),
+    )
+    engine.set_snapshot(SNAPSHOT)
+    recorder = engine.start_trace("B4")
+    engine.execute("B4", "What type is Cloyster?", recorder=recorder)
+    assert all(event.status != "running" for event in recorder.trace.events)
