@@ -17,6 +17,7 @@ interface ChatPaneProps {
   settings: Settings;
   variant?: string;
   filter?: MetadataFilter;
+  backendError?: boolean;
   onSend: (text: string) => void;
   onOpenCitation: (citation: Citation) => void;
 }
@@ -33,6 +34,7 @@ export function ChatPane({
   mode,
   settings,
   filter,
+  backendError,
   onSend,
   onOpenCitation,
 }: ChatPaneProps) {
@@ -54,6 +56,12 @@ export function ChatPane({
           {strategyLabel(settings.strategy)}
         </span>
       </div>
+
+      {backendError && (
+        <div className="backend-error" role="alert">
+          Backend tidak terhubung. Periksa /api/health sebelum mengirim pertanyaan.
+        </div>
+      )}
 
       {filterLabel(filter) && (
         <div className="filter-strip">

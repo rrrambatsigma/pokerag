@@ -1255,3 +1255,20 @@ input {
     transition: none !important;
   }
 }
+
+.bubble.bot.error {
+  border-left-color: var(--red);
+  background: #fdf1ef;
+}
+
+.backend-error {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 7px 12px;
+  border: 2px solid var(--red);
+  background: #fdf1ef;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11px;
+}

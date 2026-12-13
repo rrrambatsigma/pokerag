@@ -29,7 +29,7 @@ export function MessageBubble({ message, onOpenCitation }: MessageBubbleProps) {
 
   return (
     <div className="assistant-block">
-      <div className={`bubble bot ${message.pending ? 'pending' : 'done'}`.trim()}>
+      <div className={`bubble bot ${message.pending ? 'pending' : 'done'}${message.error ? ' error' : ''}`.trim()}>
         <div className="speaker">POKéDEX</div>
         {message.pending ? (
           <span className="dots" aria-label="Menyusun jawaban">

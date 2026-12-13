@@ -10,7 +10,7 @@ import { SNAPSHOT } from './mock/data';
 import type { Citation, Tab } from './types';
 
 export default function App() {
-  const { state, health, newChat, selectChat, deleteChat, updateSettings, send } =
+  const { state, health, healthError, newChat, selectChat, deleteChat, updateSettings, send } =
     useChatStore();
   const [tab, setTab] = useState<Tab>('chat');
   const [citation, setCitation] = useState<Citation | null>(null);
@@ -64,6 +64,7 @@ export default function App() {
               settings={state.settings}
               variant={health?.variant}
               filter={health?.filter ? state.settings.filter : undefined}
+              backendError={healthError}
               onSend={handleSend}
               onOpenCitation={setCitation}
             />

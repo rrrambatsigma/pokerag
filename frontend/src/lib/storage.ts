@@ -1,14 +1,15 @@
 import type { UiState } from '../types';
-import { DEFAULT_SETTINGS, seedConversations } from '../mock/data';
+import { DEFAULT_SETTINGS } from '../mock/data';
+import { emptyConversation } from './conversations';
 
 const KEY = 'pokerag.ui.v1';
 
 export function initialState(): UiState {
-  const conversations = seedConversations();
+  const conversation = emptyConversation();
   return {
     version: 1,
-    conversations,
-    activeId: conversations[0]?.id ?? null,
+    conversations: [conversation],
+    activeId: conversation.id,
     settings: { ...DEFAULT_SETTINGS },
   };
 }

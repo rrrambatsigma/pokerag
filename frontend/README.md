@@ -1,7 +1,8 @@
 # PokéRAG — Frontend
 
-Antarmuka chat bergaya panel GBA/Pokédex. UI tersambung ke API retrieval;
-data mock hanya dipakai sebagai fallback saat API mati.
+Antarmuka chat bergaya panel GBA/Pokédex. UI tersambung ke API retrieval dan
+tidak lagi memakai mock secara diam-diam: kegagalan backend ditampilkan sebagai
+pesan error.
 
 ## Menjalankan
 
@@ -22,7 +23,7 @@ npm run preview
 
 ## Yang sudah jalan
 
-- Chat dan sitasi dari API, dengan fallback mock jika API mati.
+- Chat dan sitasi dari API. Backend mati memunculkan banner dan bubble error, bukan jawaban mock.
 - Badge varian aktif dari `/api/health` (`B3`, `B6`, `STUB`).
 - Panel sumber: klik badge sitasi atau kartu sumber untuk membuka entri lengkap
   beserta tautan ke Bulbapedia.
@@ -36,11 +37,15 @@ npm run preview
 - Setelan yang dipakai disimpan pada tiap jawaban asisten.
 - Responsif: sidebar riwayat menjadi drawer di layar kecil.
 
-## Fallback mock
+## Error backend
 
-Jika API tidak tersedia, `useChatStore` memakai `src/mock/data.ts` untuk empat
-topik contoh. Mock juga menyertakan satu tool trace B6 agar tampilan bisa
-diperiksa tanpa model.
+Jika `/api/health` atau `/api/chat` gagal, `useChatStore` mengisi pesan asisten
+dengan teks error eksplisit dan `error: true`. `App` juga menampilkan banner
+"Backend tidak terhubung". `src/mock/data.ts` hanya menyimpan data statis
+(snapshot, saran, riwayat contoh), bukan jawaban pengganti.
+
+Produksi dilayani Nginx (`docker/nginx.conf`): aset statis dari `dist/`, dan
+`/api/` diteruskan ke `http://backend:8000`.
 
 Kontrak API yang dipakai:
 

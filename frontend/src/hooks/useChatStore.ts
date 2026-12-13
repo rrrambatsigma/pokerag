@@ -3,11 +3,11 @@ import type { Citation, HealthInfo, Message, Settings, UiState } from '../types'
 import { modeFromSettings } from '../lib/mode';
 import { emptyConversation, newId, titleFromText } from '../lib/conversations';
 import { loadState, saveState } from '../lib/storage';
-import { answerFor } from '../mock/data';
 import { askApi, getHealth } from '../api/client';
 
 export function useChatStore() {
   const [state, setState] = useState<UiState>(() => loadState());
+  const [healthError, setHealthError] = useState(false);
   useEffect(() => {
     saveState(state);
   }, [state]);
@@ -16,10 +16,14 @@ export function useChatStore() {
     let alive = true;
     getHealth()
       .then((health: HealthInfo) => {
-        if (alive) setState((prev) => ({ ...prev, health }));
+        if (!alive) return;
+        setHealthError(false);
+        setState((prev) => ({ ...prev, health }));
       })
       .catch(() => {
-        if (alive) setState((prev) => ({ ...prev, health: null }));
+        if (!alive) return;
+        setHealthError(true);
+        setState((prev) => ({ ...prev, health: null }));
       });
     return () => {
       alive = false;
@@ -114,6 +118,7 @@ export function useChatStore() {
         authorization?: Message['authorization'];
         temporal?: Message['temporal'];
         verification?: Message['verification'];
+        error?: boolean;
       }) => {
         setState((prev) => ({
           ...prev,
@@ -135,6 +140,7 @@ export function useChatStore() {
                           authorization: answer.authorization,
                           temporal: answer.temporal,
                           verification: answer.verification,
+                          error: answer.error,
                         },
                   ),
                 },
@@ -145,8 +151,12 @@ export function useChatStore() {
       try {
         replaceAssistant(await askApi(trimmed, settings));
       } catch (error) {
-        console.warn('PokeRAG API tidak tersedia, memakai mock.', error);
-        replaceAssistant(answerFor(trimmed));
+        console.error('PokeRAG API tidak tersedia.', error);
+        replaceAssistant({
+          text: 'Backend tidak merespons. Periksa /api/health lalu coba lagi.',
+          citations: [],
+          error: true,
+        });
       }
     },
     [state.activeId, state.health?.variant],
@@ -155,6 +165,7 @@ export function useChatStore() {
   return {
     state,
     health: state.health ?? null,
+    healthError,
     newChat,
     selectChat,
     deleteChat,

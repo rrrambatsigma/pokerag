@@ -119,6 +119,7 @@ export interface Message {
   /** Settings snapshot used for this answer, kept for experiment traceability. */
   settings?: Settings;
   pending?: boolean;
+  error?: boolean;
 }
 
 export interface Conversation {
