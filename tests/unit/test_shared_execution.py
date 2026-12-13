@@ -122,6 +122,7 @@ def query_file(tmp_path: Path) -> Path:
 
 def runner_trace(tmp_path: Path) -> tuple[dict, list[tuple[str, tuple[str, ...]]]]:
     generator = RecorderGenerator()
+    sink: dict = {}
     run_dir = run_variant(
         ladder_path=LADDER,
         variant_name="B4",
@@ -132,10 +133,12 @@ def runner_trace(tmp_path: Path) -> tuple[dict, list[tuple[str, tuple[str, ...]]
         generator=generator,
         retriever=SeqRetriever(),
         reranker=SeqReranker(),
+        trace_sink=sink,
     )
     prediction = json.loads(
         (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
     )
+    prediction["_trace"] = sink["q1"].model_dump(mode="json")
     return prediction, generator.calls
 
 
@@ -201,7 +204,7 @@ def test_runner_engine_and_pinned_api_share_retrieval(tmp_path: Path) -> None:
     engine_dump, base = engine_trace()
     pinned_message, pinned_generator = pinned_trace()
 
-    runner = retrieval_summary(prediction["trace"])
+    runner = retrieval_summary(prediction["_trace"])
     engine = retrieval_summary(engine_dump)
     pinned = pinned_message["retrieval"]
 
@@ -215,6 +218,13 @@ def test_runner_engine_and_pinned_api_share_retrieval(tmp_path: Path) -> None:
     assert runner["retried"] is True
     assert runner["sufficiency"] == 0.9
     assert len(runner["attempts"]) == 2
+    trace = prediction["_trace"]
+    assert [item["chunk_id"] for item in trace["retrieval"]["reranked"]] == ["c1"]
+    assert [item["chunk_id"] for item in trace["retrieval"]["final_evidence"]] == [
+        "c1",
+        "c2",
+        "c3",
+    ]
 
     assert runner_calls == [("What type is Cloyster?", ("c1", "c2", "c3"))]
     assert base.generation_calls == 1
@@ -422,3 +432,165 @@ def test_trace_is_json_serializable() -> None:
     assert payload["trace_version"] == "v1"
     assert payload["variant"] == "B4"
     assert payload["retrieval"]["final_evidence"][0]["chunk_id"] == "c1"
+
+
+class RecordingBase(FakeBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[list[dict]] = []
+
+    def complete(self, messages, max_new_tokens=None, use_adapter=True):
+        self.messages.append(list(messages))
+        return super().complete(messages, max_new_tokens, use_adapter)
+
+
+def config_for(variant: str, **overrides):
+    ladder = load_ladder(LADDER)
+    prompts = load_prompt_set(
+        ROOT / ladder.configs[variant].system_prompt,
+        ROOT / ladder.configs[variant].user_prompt,
+    )
+    config = build_effective_config(
+        ladder=ladder,
+        variant_name=variant,
+        retrieval=load_retrieval_config(SERVE),
+        root=ROOT,
+        prompts=prompts,
+        seed=ladder.sampling.seeds[0],
+        device=None,
+        load_in_4bit=overrides.pop("load_in_4bit", False),
+        overrides=overrides or None,
+    )
+    return ladder, prompts, config
+
+
+def test_b4_verifier_override_controls_invocation() -> None:
+    from pokerag.llm.execution import GeneratorFactory
+
+    ladder, prompts, enabled = config_for("B4")
+    base_on = RecordingBase()
+    generator_on = GeneratorFactory(ladder, ROOT).wrap(base_on, enabled, prompts)
+    generator_on.generate("What type is Cloyster?", [])
+    assert base_on.verifier_calls == 1
+
+    ladder, prompts, disabled = config_for("B4", verifier=False)
+    base_off = RecordingBase()
+    generator_off = GeneratorFactory(ladder, ROOT).wrap(base_off, disabled, prompts)
+    generator_off.generate("What type is Cloyster?", [])
+    assert base_off.verifier_calls == 0
+    assert disabled.canonical is False
+    assert disabled.overrides == {"verifier": False}
+
+
+def test_mode_override_controls_evidence_in_messages() -> None:
+    from pokerag.llm.execution import GeneratorFactory
+
+    ladder, prompts, hybrid = config_for("B4", mode="hybrid")
+    base = RecordingBase()
+    GeneratorFactory(ladder, ROOT).wrap(base, hybrid, prompts).generate(
+        "What type is Cloyster?", [hit("c1", 0.9)]
+    )
+    system_prompt = "\n".join(item["content"] for item in base.messages[0])
+    assert "Water / Ice" in system_prompt
+
+    ladder, prompts, off = config_for("B4", mode="off")
+    base_off = RecordingBase()
+    GeneratorFactory(ladder, ROOT).wrap(base_off, off, prompts).generate(
+        "What type is Cloyster?", [hit("c1", 0.9)]
+    )
+    system_off = "\n".join(item["content"] for item in base_off.messages[0])
+    assert "Water / Ice" not in system_off
+    assert off.canonical is False
+
+
+def test_device_and_quantization_are_material_overrides() -> None:
+    ladder, prompts, config = config_for("B4", load_in_4bit=True)
+    assert config.quantization == "4bit"
+    assert config.canonical is False
+    assert config.overrides["load_in_4bit"] is True
+
+    config_cpu = build_effective_config(
+        ladder=ladder,
+        variant_name="B4",
+        retrieval=load_retrieval_config(SERVE),
+        root=ROOT,
+        prompts=prompts,
+        seed=ladder.sampling.seeds[0],
+        device="cpu",
+        load_in_4bit=False,
+    )
+    assert config_cpu.device == "cpu"
+    assert config_cpu.canonical is False
+    assert config_cpu.overrides["device"] == "cpu"
+
+
+def test_retrieval_release_drops_owned_references() -> None:
+    import gc
+    import weakref
+
+    from pokerag.llm.execution import RetrievalPipeline
+
+    retriever = SeqRetriever()
+    reranker = SeqReranker()
+    pipeline = RetrievalPipeline(lambda _strategy: retriever, reranker, None)
+    retriever_ref = weakref.ref(retriever)
+    reranker_ref = weakref.ref(reranker)
+
+    pipeline.release()
+    del retriever
+    del reranker
+    gc.collect()
+
+    assert retriever_ref() is None
+    assert reranker_ref() is None
+
+
+def test_runner_releases_retriever_and_reranker(tmp_path: Path) -> None:
+    import gc
+    import weakref
+
+    retriever = SeqRetriever()
+    reranker = SeqReranker()
+    retriever_ref = weakref.ref(retriever)
+    reranker_ref = weakref.ref(reranker)
+
+    run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        retrieval_config=SERVE,
+        generator=RecorderGenerator(),
+        retriever=retriever,
+        reranker=reranker,
+    )
+    del retriever
+    del reranker
+    gc.collect()
+
+    assert retriever_ref() is None
+    assert reranker_ref() is None
+
+
+def test_prediction_schema_has_no_trace(tmp_path: Path) -> None:
+    prediction, _ = runner_trace(tmp_path)
+    keys = set(prediction) - {"_trace"}
+    assert "trace" not in keys
+    assert keys == {
+        "query_id",
+        "text",
+        "abstained",
+        "citations",
+        "verified",
+        "repairs",
+        "sufficiency",
+        "sufficiency_titles",
+        "retried",
+        "tool_trace",
+        "tool_citations",
+        "authorization_summary",
+        "temporal",
+        "verification",
+        "retrieval",
+    }

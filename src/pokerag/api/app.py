@@ -187,6 +187,8 @@ def create_app(
     variant_engine=None,
     ladder: Ladder | None = None,
     ladder_path: str | Path = "configs/ladder.yaml",
+    device: str | None = None,
+    reranker_device: str | None = None,
     load_in_4bit: bool = False,
     tools: Sequence[str] = (),
     temporal: bool = False,
@@ -212,8 +214,12 @@ def create_app(
             root=root,
             prompts=factory.prompt_set(pinned_variant),
             seed=ladder.sampling.seeds[0],
-            device=ladder.base_model.device,
+            device=device,
             load_in_4bit=load_in_4bit,
+            reranker_device=(
+                reranker_device if ladder.reranker is not None else None
+            ),
+            retrieval_config_path=str(config_path),
         )
     pool: RetrieverPool | MappingPool
     pool = MappingPool(retrievers) if retrievers is not None else RetrieverPool(cfg)

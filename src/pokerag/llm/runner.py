@@ -94,6 +94,7 @@ def run_variant(
     generator: Generator | None = None,
     retriever: RetrieverLike | None = None,
     reranker: RerankerLike | None = None,
+    trace_sink: dict[str, ExecutionTrace] | None = None,
 ) -> Path:
     ladder_path = Path(ladder_path)
     ladder = load_ladder(ladder_path)
@@ -146,6 +147,8 @@ def run_variant(
         load_in_4bit=load_in_4bit,
         overrides=overrides,
         index_version=getattr(retriever, "index_version", None),
+        reranker_device=reranker_device,
+        retrieval_config_path=str(retrieval_config),
     )
 
     matcher = pipeline_matcher(config, cfg)
@@ -177,18 +180,15 @@ def run_variant(
             retriever.close()
         if reranker is not None:
             reranker = None
+        execution.release_retrieval()
+        retriever = None
+        reranker = None
         gc.collect()
         _free_cuda()
 
     tool_registry = None
     if generator is None:
-        base, _adapter_path = factory.build_base(
-            variant_name,
-            prompts,
-            seed=seed,
-            device=device,
-            load_in_4bit=load_in_4bit,
-        )
+        base, _adapter_path = factory.build_base(config, prompts)
         if variant.tools:
             catalog = load_document_catalog(cfg.index_config())
             tool_registry = build_registry(
@@ -198,7 +198,7 @@ def run_variant(
                 timeout_seconds=ladder.tool_policy.timeout_seconds,
             )
         generator = factory.wrap(
-            base, variant_name, prompts, tool_registry=tool_registry
+            base, config, prompts, tool_registry=tool_registry
         )
 
     predictions: list[dict] = []
@@ -216,6 +216,8 @@ def run_variant(
             query_id=query.query_id,
         )
         generation_ms = (time.perf_counter() - started) * 1000
+        if trace_sink is not None:
+            trace_sink[query.query_id] = trace
 
         predictions.append(
             {
@@ -247,7 +249,6 @@ def run_variant(
                     if config.sufficiency and config.sufficiency.get("enabled")
                     else None
                 ),
-                "trace": trace.model_dump(mode="json"),
             }
         )
         records.append(
@@ -266,7 +267,7 @@ def run_variant(
         run_set=variant_name,
         run_index=run_index,
         snapshot=cfg.index_config().snapshot,
-        index_version=getattr(retriever, "index_version", None) or "off",
+        index_version=config.corpus.get("index_version") or "off",
         strategy=variant.retrieval.strategy,
         mode=str(config.retrieval["mode"]),
         config_path=ladder_path,

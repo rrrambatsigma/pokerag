@@ -15,7 +15,7 @@ from pokerag.api.app import DEFAULT_CONFIG, create_app
 from pokerag.api.engine import DEMO_VARIANTS, VariantEngine
 from pokerag.core.logging import get_logger
 from pokerag.llm.config import load_ladder
-from pokerag.llm.execution import GeneratorFactory
+from pokerag.llm.execution import GeneratorFactory, build_effective_config
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.tools.catalog import load_document_catalog
@@ -40,21 +40,29 @@ def build_app(args: argparse.Namespace):
 
     factory = GeneratorFactory(ladder, root)
     prompts = factory.prompt_set(args.variant)
+    retrieval_cfg = load_retrieval_config(Path(args.config))
+    config = build_effective_config(
+        ladder=ladder,
+        variant_name=args.variant,
+        retrieval=retrieval_cfg,
+        root=root,
+        prompts=prompts,
+        seed=seed,
+        device=args.device,
+        load_in_4bit=args.load_in_4bit,
+        reranker_device=(
+            args.reranker_device if ladder.reranker is not None else None
+        ),
+        retrieval_config_path=args.config,
+    )
     try:
-        base, _adapter_path = factory.build_base(
-            args.variant,
-            prompts,
-            seed=seed,
-            device=args.device,
-            load_in_4bit=args.load_in_4bit,
-        )
+        base, _adapter_path = factory.build_base(config, prompts)
     except FileNotFoundError as error:
         raise SystemExit(str(error)) from error
 
     tool_registry = None
     if variant.tools:
-        index_cfg = load_retrieval_config(Path(args.config)).index_config()
-        catalog = load_document_catalog(index_cfg)
+        catalog = load_document_catalog(retrieval_cfg.index_config())
         tool_registry = build_registry(
             catalog,
             variant.tools,
@@ -62,7 +70,7 @@ def build_app(args: argparse.Namespace):
             timeout_seconds=ladder.tool_policy.timeout_seconds,
         )
     generator = factory.wrap(
-        base, args.variant, prompts, tool_registry=tool_registry
+        base, config, prompts, tool_registry=tool_registry
     )
     if variant.tools:
         generator.name = "qwen-b6-verified"
@@ -83,7 +91,11 @@ def build_app(args: argparse.Namespace):
         variant_name=args.variant,
         ladder=ladder,
         ladder_path=args.ladder,
+        device=args.device,
         load_in_4bit=args.load_in_4bit,
+        reranker_device=(
+            args.reranker_device if ladder.reranker is not None else None
+        ),
         tools=variant.tools,
         temporal=bool(variant.tools),
         filter_enabled=args.variant in {"B3", "B4", "B5", "B6"},
@@ -108,6 +120,10 @@ def build_app(args: argparse.Namespace):
             reranker=reranker,
             seed=seed,
             load_in_4bit=args.load_in_4bit,
+            reranker_device=(
+                args.reranker_device if ladder.reranker is not None else None
+            ),
+            device=args.device,
         )
         engine.set_snapshot(app.state.cfg.index_config().snapshot_dir)
         app.state.variant_engine = engine

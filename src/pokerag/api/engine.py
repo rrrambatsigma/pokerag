@@ -52,6 +52,8 @@ class VariantEngine:
         reranker,
         seed: int | None = None,
         load_in_4bit: bool = False,
+        reranker_device: str | None = None,
+        device: str | None = None,
     ) -> None:
         self._ladder = ladder
         self._root = root
@@ -61,6 +63,8 @@ class VariantEngine:
         self._reranker = reranker
         self._seed = seed if seed is not None else ladder.sampling.seeds[0]
         self._load_in_4bit = load_in_4bit
+        self._reranker_device = reranker_device
+        self._device = device
         self._factory = GeneratorFactory(ladder, root)
         self._generators: dict[str, object] = {}
         self._configs: dict[tuple[str, str | None], EffectiveConfig] = {}
@@ -77,7 +81,7 @@ class VariantEngine:
     def _generator(self, name: str):
         if name not in self._generators:
             self._generators[name] = self._factory.wrap(
-                self._base, name, self._factory.prompt_set(name)
+                self._base, self._config(name), self._factory.prompt_set(name)
             )
         return self._generators[name]
 
@@ -92,9 +96,10 @@ class VariantEngine:
                 root=self._root,
                 prompts=self._factory.prompt_set(name),
                 seed=self._seed,
-                device=self._ladder.base_model.device,
+                device=self._device,
                 load_in_4bit=self._load_in_4bit,
                 index_version=index_version,
+                reranker_device=self._reranker_device,
             )
         return self._configs[key]
 

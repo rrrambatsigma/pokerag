@@ -81,6 +81,7 @@ class EffectiveConfig(BaseModel):
     quantization: str
     corpus: dict
     retrieval: dict
+    retrieval_config: str | None = None
     sufficiency: dict | None = None
     verifier: dict | None = None
     tools: list[str] = Field(default_factory=list)
@@ -180,9 +181,22 @@ def build_effective_config(
     load_in_4bit: bool,
     overrides: dict | None = None,
     index_version: str | None = None,
+    reranker_device: str | None = None,
+    retrieval_config_path: str | None = None,
 ) -> EffectiveConfig:
     variant = ladder.configs[variant_name]
     applied = _applied(overrides or {})
+    index_cfg = retrieval.index_config()
+    if load_in_4bit:
+        applied.setdefault("load_in_4bit", True)
+    if device is not None and device != ladder.base_model.device:
+        applied.setdefault("device", device)
+    if (
+        reranker_device is not None
+        and ladder.reranker is not None
+        and reranker_device != ladder.reranker.device
+    ):
+        applied.setdefault("reranker_device", reranker_device)
     mode = applied.get("mode") or variant.retrieval.mode
     if mode not in ("off", "dense", "bm25", "hybrid"):
         raise ValueError(f"mode tidak dikenal: {mode}")
@@ -216,7 +230,8 @@ def build_effective_config(
             {
                 **ladder.reranker.model_dump(),
                 "candidates": ladder.reranker.candidates,
-                "device": ladder.reranker.device,
+                "device": reranker_device or ladder.reranker.device,
+                "dtype": ladder.reranker.dtype,
             }
             if ladder.reranker is not None and rerank
             else None
@@ -235,7 +250,12 @@ def build_effective_config(
         device=device or ladder.base_model.device,
         dtype=ladder.base_model.dtype,
         quantization="4bit" if load_in_4bit else "fp16",
-        corpus={"snapshot": retrieval.index_config().snapshot, "index_version": index_version},
+        corpus={
+            "snapshot": index_cfg.snapshot,
+            "index_version": index_version,
+            "index_config": str(retrieval.index),
+        },
+        retrieval_config=retrieval_config_path,
         retrieval={
             "config": str(retrieval.index),
             "mode": mode,
@@ -245,6 +265,8 @@ def build_effective_config(
             "planner": planner,
             "filter_allowed": variant_name in FILTER_VARIANTS,
             "dense_search": "exact" if retrieval.dense_search.exact else "ann",
+            "qdrant_mode": "server" if index_cfg.qdrant.url else "embedded",
+            "qdrant_url": index_cfg.qdrant.url,
             "top_dense": retrieval.top_dense,
             "top_bm25": retrieval.top_bm25,
             "rrf_k": retrieval.rrf_k,
@@ -261,7 +283,13 @@ def build_effective_config(
             else {"enabled": False}
         ),
         verifier=(
-            {"enabled": True, "max_repairs": ladder.verifier.max_repairs}
+            {
+                "enabled": True,
+                "max_repairs": ladder.verifier.max_repairs,
+                "system_sha256": sha256_file(root / ladder.verifier.system_prompt),
+                "user_sha256": sha256_file(root / ladder.verifier.user_prompt),
+                "repair_sha256": sha256_file(root / ladder.verifier.repair_user_prompt),
+            }
             if verifier and ladder.verifier is not None
             else {"enabled": False}
         ),
@@ -281,6 +309,11 @@ class RetrievalPipeline:
         self._retriever_for = retriever_for
         self._reranker = reranker
         self._matcher = matcher
+
+    def release(self) -> None:
+        """Drop caller-owned retrieval dependencies before generator loading."""
+        self._retriever_for = None
+        self._reranker = None
 
     def plan(self, question: str, config: EffectiveConfig) -> tuple[str, ...]:
         return tuple(plan_subqueries(question) if config.planner else [question])
@@ -455,23 +488,21 @@ class GeneratorFactory:
 
     def build_base(
         self,
-        variant_name: str,
+        config: EffectiveConfig,
         prompts: PromptSet,
         *,
-        seed: int,
-        device: str | None,
-        load_in_4bit: bool,
+        seed: int | None = None,
     ) -> tuple[QwenGenerator, str | None]:
-        adapter_path = self.adapter_path(variant_name, seed)
-        variant = self._ladder.configs[variant_name]
+        seed = config.sampling["seed"] if seed is None else seed
+        adapter_path = config.adapter["path"] if config.adapter else None
         base = QwenGenerator(
             self._ladder.base_model,
             self._ladder.sampling,
             prompts,
             seed=seed,
-            use_evidence=variant.retrieval.mode != "off",
-            device=device,
-            load_in_4bit=load_in_4bit,
+            use_evidence=config.retrieval["mode"] != "off",
+            device=config.device,
+            load_in_4bit=config.quantization == "4bit",
             adapter_path=adapter_path,
         )
         return base, adapter_path
@@ -479,19 +510,18 @@ class GeneratorFactory:
     def wrap(
         self,
         base_model: QwenGenerator,
-        variant_name: str,
+        config: EffectiveConfig,
         prompts: PromptSet,
         *,
         tool_registry=None,
     ) -> Generator:
-        variant = self._ladder.configs[variant_name]
         answerer: object = PromptGenerator(
-            name=variant_name,
+            name=config.variant,
             base=base_model,
             prompt_set=prompts,
-            use_evidence=variant.retrieval.mode != "off",
+            use_evidence=config.retrieval["mode"] != "off",
         )
-        if variant.tools:
+        if config.tools:
             if tool_registry is None:
                 raise ValueError("variant memakai tools tetapi registry tidak diberikan")
             answerer = AgenticGenerator(
@@ -500,7 +530,7 @@ class GeneratorFactory:
                 max_calls=self._ladder.tool_policy.max_calls,
                 temporal_checker=check_temporal,
             )
-        if variant.verifier:
+        if config.verifier and config.verifier.get("enabled"):
             if self._ladder.verifier is None:
                 raise ValueError("config memakai verifier tetapi blok verifier tidak ada")
             verifier = QwenVerifier(
@@ -515,8 +545,8 @@ class GeneratorFactory:
                 repair_template=(
                     self._root / self._ladder.verifier.repair_user_prompt
                 ).read_text(encoding="utf-8"),
-                max_repairs=self._ladder.verifier.max_repairs,
-                temporal_checker=check_temporal if variant.tools else None,
+                max_repairs=config.verifier["max_repairs"],
+                temporal_checker=check_temporal if config.tools else None,
             )
         return answerer  # type: ignore[return-value]
 
@@ -581,6 +611,9 @@ class ExecutionPipeline:
     def __init__(self, retrieval: RetrievalPipeline, generators: GeneratorFactory) -> None:
         self.retrieval = retrieval
         self.generators = generators
+
+    def release_retrieval(self) -> None:
+        self.retrieval.release()
 
     def new_trace(
         self,
