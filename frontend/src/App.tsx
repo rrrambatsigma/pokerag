@@ -16,7 +16,8 @@ export default function App() {
   const [citation, setCitation] = useState<Citation | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
-  const mode = variantMode(state.settings.variant);
+  const effectiveVariant = health?.pinned ? health.variant : state.settings.variant;
+  const mode = variantMode(effectiveVariant);
   const active = state.conversations.find((conversation) => conversation.id === state.activeId) ?? null;
 
   const handleNew = () => {
@@ -36,7 +37,7 @@ export default function App() {
         mode={mode}
         docs={SNAPSHOT.docs}
         tab={tab}
-        variant={health?.variant}
+        variant={effectiveVariant}
         onTab={setTab}
         onOpenHistory={() => setHistoryOpen(true)}
       />
@@ -62,7 +63,7 @@ export default function App() {
               conversation={active}
               mode={mode}
               settings={state.settings}
-              variant={health?.variant}
+              variant={effectiveVariant}
               filter={health?.filter ? state.settings.filter : undefined}
               backendError={healthError}
               onSend={handleSend}
@@ -78,6 +79,7 @@ export default function App() {
             <SettingsPage
               settings={state.settings}
               health={health}
+              effectiveVariant={effectiveVariant}
               onChange={updateSettings}
             />
           </section>

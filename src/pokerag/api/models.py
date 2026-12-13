@@ -100,6 +100,7 @@ class HealthResponse(BaseModel):
     filter: bool = True
     sufficiency: bool = False
     retry: bool = False
+    pinned: bool = False
     qdrant: str = "embedded"
     dense_search: str = "exact"
 

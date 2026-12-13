@@ -83,6 +83,7 @@ def test_health_reports_index_and_generator() -> None:
     assert payload["generator"] == "stub"
     assert "off" in payload["modes"]
     assert payload["qdrant"] == "embedded"
+    assert payload["pinned"] is True
     assert payload["dense_search"] == "exact"
 
 
@@ -106,7 +107,7 @@ def test_search_rejects_unknown_mode_and_strategy() -> None:
         assert http.get("/api/search", params={"q": "x", "strategy": "fixed"}).status_code == 400
 
 
-def test_chat_maps_settings_to_retrieval_mode() -> None:
+def test_pinned_variant_ignores_ui_retrieval_settings() -> None:
     http, retriever = client()
     with http:
         response = http.post(
@@ -118,16 +119,21 @@ def test_chat_maps_settings_to_retrieval_mode() -> None:
         )
 
     assert response.status_code == 200
-    assert retriever.calls[-1] == ("type of Cloyster", "dense", 3)
+    assert retriever.calls[-1] == ("type of Cloyster", "hybrid", 20)
     message = response.json()["message"]
     assert message["role"] == "assistant"
     assert message["settings"]["topK"] == 3
     assert len(message["citations"]) == 1
 
 
-def test_chat_off_abstains_without_retrieval() -> None:
-    http, retriever = client()
-    with http:
+def test_ladder_off_variant_abstains_without_retrieval() -> None:
+    retriever = FakeRetriever([hit()])
+    app = create_app(
+        retrievers={"heading": retriever},
+        doc_meta=META,
+        variant_name="B1",
+    )
+    with TestClient(app) as http:
         response = http.post(
             "/api/chat",
             json={
@@ -374,16 +380,16 @@ class LowReranker:
 
 
 def test_pinned_variant_uses_canonical_sufficiency(monkeypatch) -> None:
-    from pokerag.api import app as app_module
+    from pokerag.llm import execution as execution_module
 
     seen: list[str] = []
-    real = app_module.evidence_sufficiency
+    real = execution_module.evidence_sufficiency
 
     def spy(hits, matcher, *, question):
         seen.append(question)
         return real(hits, matcher, question=question)
 
-    monkeypatch.setattr(app_module, "evidence_sufficiency", spy)
+    monkeypatch.setattr(execution_module, "evidence_sufficiency", spy)
 
     retriever = FakeRetriever([hit()])
     reranker = LowReranker()
@@ -412,5 +418,7 @@ def test_pinned_variant_uses_canonical_sufficiency(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert seen == ["What type is Cloyster?"]
-    assert response.json()["message"]["retrieval"]["retry_triggered"] is True
+    retrieval = response.json()["message"]["retrieval"]
+    assert retrieval["retry_triggered"] is True
+    assert retrieval["sufficiency"][0]["score"] == 0.2
     assert [call[2] for call in retriever.calls] == [20, 40]

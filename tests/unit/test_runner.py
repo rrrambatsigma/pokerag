@@ -590,16 +590,16 @@ def test_final_evidence_budget_stays_five(tmp_path: Path) -> None:
 
 
 def test_runner_uses_canonical_sufficiency(monkeypatch, tmp_path: Path) -> None:
-    from pokerag.llm import runner as runner_module
+    from pokerag.llm import execution as execution_module
 
     seen: list[str] = []
-    real = runner_module.evidence_sufficiency
+    real = execution_module.evidence_sufficiency
 
     def spy(hits, matcher, *, question):
         seen.append(question)
         return real(hits, matcher, question=question)
 
-    monkeypatch.setattr(runner_module, "evidence_sufficiency", spy)
+    monkeypatch.setattr(execution_module, "evidence_sufficiency", spy)
 
     run_variant(
         ladder_path=LADDER,

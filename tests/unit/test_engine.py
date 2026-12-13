@@ -6,10 +6,12 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from pokerag.api.engine import PromptGenerator, VariantEngine
+from pokerag.api.engine import VariantEngine
+from pokerag.llm.execution import PromptGenerator
 from pokerag.llm.base import Completion
 from pokerag.llm.config import load_ladder
 from pokerag.llm.prompts import load_prompt_set
+from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.types import Hit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,6 +86,7 @@ def test_b4_repair_path_does_not_raise_attribute_error():
         base=base,  # type: ignore[arg-type]
         retriever_for=lambda strategy: Retriever(),
         reranker=Reranker(),
+        retrieval=load_retrieval_config(ROOT / "configs/retrieval.serve.yaml"),
     )
     engine.set_snapshot(ROOT / "artifacts/corpus/pokerag-corpus-v2")
 
@@ -137,6 +140,7 @@ def build_engine(retriever, reranker):
         base=RepairBase(),  # type: ignore[arg-type]
         retriever_for=lambda strategy: retriever,
         reranker=reranker,
+        retrieval=load_retrieval_config(ROOT / "configs/retrieval.serve.yaml"),
     )
     engine.set_snapshot(ROOT / "artifacts/corpus/pokerag-corpus-v2")
     return engine
@@ -154,16 +158,16 @@ def test_engine_retries_once_and_keeps_final_top_k():
 
 
 def test_engine_uses_canonical_sufficiency(monkeypatch):
-    from pokerag.api import engine as engine_module
+    from pokerag.llm import execution as execution_module
 
     seen: list[str] = []
-    real = engine_module.evidence_sufficiency
+    real = execution_module.evidence_sufficiency
 
     def spy(hits, matcher, *, question):
         seen.append(question)
         return real(hits, matcher, question=question)
 
-    monkeypatch.setattr(engine_module, "evidence_sufficiency", spy)
+    monkeypatch.setattr(execution_module, "evidence_sufficiency", spy)
     engine = build_engine(CountingRetriever(), SeqReranker([0.9]))
 
     engine.retrieve("B4", "What type is Cloyster?")

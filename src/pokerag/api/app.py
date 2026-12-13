@@ -25,12 +25,19 @@ from pokerag.api.models import (
     FilterModel,
     HealthResponse,
     SearchResponse,
-    mode_for,
 )
 from pokerag.llm.base import Generator
-from pokerag.llm.planner import plan_subqueries
+from pokerag.llm.config import Ladder, load_ladder
+from pokerag.llm.execution import (
+    CitationBuilder,
+    EffectiveConfig,
+    ExecutionPipeline,
+    GeneratorFactory,
+    RetrievalPipeline,
+    build_effective_config,
+)
 from pokerag.llm.stub import StubGenerator
-from pokerag.llm.sufficiency import TitleMatcher, evidence_sufficiency
+from pokerag.llm.sufficiency import TitleMatcher
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
 from pokerag.retrieval.filters import MetadataFilter
@@ -112,19 +119,11 @@ def _citation(n: int, hit: Hit, meta: Mapping[str, DocMeta]) -> Citation:
     )
 
 
-def _citations(
-    hits: Sequence[Hit],
-    cited: Sequence[str],
-    meta: Mapping[str, DocMeta],
-    *,
-    fallback: bool = False,
-) -> list[Citation]:
-    if not cited and fallback and hits:
-        cited = (hits[0].chunk_id,)
+def _citations_from_refs(refs, hits, meta) -> list[Citation]:
     by_id = {hit.chunk_id: hit for hit in hits}
     citations: list[Citation] = []
-    for chunk_id in cited:
-        hit = by_id.get(chunk_id)
+    for ref in refs:
+        hit = by_id.get(ref.chunk_id)
         if hit is not None:
             citations.append(_citation(len(citations) + 1, hit, meta))
     return citations
@@ -186,6 +185,9 @@ def create_app(
     planner: bool = False,
     variant_name: str | None = None,
     variant_engine=None,
+    ladder: Ladder | None = None,
+    ladder_path: str | Path = "configs/ladder.yaml",
+    load_in_4bit: bool = False,
     tools: Sequence[str] = (),
     temporal: bool = False,
     filter_enabled: bool = True,
@@ -196,6 +198,23 @@ def create_app(
     sufficiency_retry_factor: int = 2,
 ) -> FastAPI:
     cfg = load_retrieval_config(Path(config_path))
+    ladder = ladder or load_ladder(Path(ladder_path))
+    root = Path(ladder_path).resolve().parent.parent
+    pinned_variant = variant_name if variant_name in ladder.configs else "B4"
+    variant_engine = variant_engine
+    factory = GeneratorFactory(ladder, root)
+    effective: EffectiveConfig | None = None
+    if variant_engine is None:
+        effective = build_effective_config(
+            ladder=ladder,
+            variant_name=pinned_variant,
+            retrieval=cfg,
+            root=root,
+            prompts=factory.prompt_set(pinned_variant),
+            seed=ladder.sampling.seeds[0],
+            device=ladder.base_model.device,
+            load_in_4bit=load_in_4bit,
+        )
     pool: RetrieverPool | MappingPool
     pool = MappingPool(retrievers) if retrievers is not None else RetrieverPool(cfg)
     meta: Mapping[str, DocMeta] | None = doc_meta
@@ -214,7 +233,7 @@ def create_app(
     app.state.generator = gen
     app.state.reranker = reranker
     app.state.planner = planner
-    app.state.variant = variant_name or "stub"
+    app.state.variant = pinned_variant
     app.state.variant_engine = variant_engine
     app.state.tools = list(tools)
     app.state.temporal = temporal
@@ -224,6 +243,10 @@ def create_app(
     app.state.retrieval_retry = retrieval_retry
     app.state.doc_meta = meta
     app.state.title_matcher = None
+    app.state.ladder = ladder
+    app.state.ladder_root = root
+    app.state.effective = effective
+    app.state.generator_factory = factory
 
     def document_meta() -> Mapping[str, DocMeta]:
         if app.state.doc_meta is None:
@@ -259,6 +282,7 @@ def create_app(
             filter=allows_filter(app.state.variant),
             sufficiency=bool(app.state.sufficiency),
             retry=bool(app.state.retrieval_retry),
+            pinned=app.state.variant_engine is None,
             qdrant=index_cfg.qdrant.url or "embedded",
             dense_search=(
                 "exact" if cfg.dense_search.exact else "ann"
@@ -318,16 +342,10 @@ def create_app(
             answer, hits = engine.answer(
                 request.settings.variant, request.message, engine_filters
             )
-            citations = (
-                []
-                if answer.abstained
-                else _citations(
-                    hits,
-                    answer.cited_chunk_ids,
-                    document_meta(),
-                    fallback=not answer.abstained,
-                )
+            refs = CitationBuilder.display_fallback(
+                answer, hits, enabled=not answer.abstained
             )
+            citations = _citations_from_refs(refs, hits, document_meta())
             message = ChatMessage(
                 id=uuid.uuid4().hex,
                 text=answer.text,
@@ -339,99 +357,47 @@ def create_app(
             )
             return ChatResponse(message=message)
 
-        mode = mode_for(request.settings) if retrieval_enabled else "off"
-        retriever = pool.get(request.settings.strategy)
         filters = (
             _filter_from_model(request.settings.filter)
             if allows_filter(app.state.variant)
             else None
         )
-        hits: list[Hit] = []
-        retrieval_trace = None
-        if mode != "off":
-            subqueries = (
-                plan_subqueries(request.message) if planner else [request.message]
-            )
-            candidate_k = (
-                max(request.settings.topK, 20) if reranker is not None else request.settings.topK
-            )
-            search_kwargs = _search_kwargs(filters)
-            candidates: list[Hit] = []
-            seen: set[str] = set()
-            for subquery in subqueries:
-                for hit in retriever.search(
-                    subquery, mode=mode, top_k=candidate_k, **search_kwargs
-                ):
-                    if hit.chunk_id not in seen:
-                        seen.add(hit.chunk_id)
-                        candidates.append(hit)
-            hits = (
-                reranker.rerank(request.message, candidates, request.settings.topK)
-                if reranker is not None
-                else candidates[: request.settings.topK]
-            )
-            if sufficiency and reranker is not None:
-                score, titles = evidence_sufficiency(
-                    hits, title_matcher(), question=request.message
-                )
-                attempts = [
-                    {
-                        "attempt": 1,
-                        "score": score,
-                        "threshold": sufficiency_threshold,
-                        "sufficient": score >= sufficiency_threshold,
-                    }
-                ]
-                retried = False
-                if score < sufficiency_threshold and retrieval_retry:
-                    retried = True
-                    seen_ids = {hit.chunk_id for hit in candidates}
-                    wider: list[Hit] = []
-                    for subquery in subqueries:
-                        for hit in retriever.search(
-                            subquery,
-                            mode=mode,
-                            top_k=candidate_k * sufficiency_retry_factor,
-                            **search_kwargs,
-                        ):
-                            if hit.chunk_id not in seen_ids:
-                                seen_ids.add(hit.chunk_id)
-                                wider.append(hit)
-                    if wider:
-                        hits = reranker.rerank(
-                            request.message,
-                            candidates + wider,
-                            request.settings.topK,
-                        )
-                        score, titles = evidence_sufficiency(
-                            hits, title_matcher(), question=request.message
-                        )
-                        attempts.append(
-                            {
-                                "attempt": 2,
-                                "score": score,
-                                "threshold": sufficiency_threshold,
-                                "sufficient": score >= sufficiency_threshold,
-                            }
-                        )
-                retrieval_trace = {
-                    "attempts": 2 if retried else 1,
-                    "retry_triggered": retried,
-                    "sufficiency": attempts,
-                    "titles": list(titles),
-                }
-
-        answer = gen.generate(request.message, hits)
-        citations = (
-            []
-            if answer.abstained or not retrieval_enabled
-            else _citations(
-                hits,
-                answer.cited_chunk_ids,
-                document_meta(),
-                fallback=not answer.abstained,
-            )
+        pipeline = ExecutionPipeline(
+            RetrievalPipeline(pool.get, reranker, title_matcher()),
+            app.state.generator_factory,
         )
+        result = pipeline.run(
+            request.message,
+            app.state.effective,
+            gen,
+            filters=filters,
+            query_id=uuid.uuid4().hex,
+        )
+        answer = result.answer
+        refs = CitationBuilder.display_fallback(
+            answer, result.hits, enabled=not answer.abstained
+        )
+        citations = _citations_from_refs(refs, result.hits, document_meta())
+        hits = list(result.hits)
+        retrieval_trace = (
+            {
+                "attempts": (
+                    len(result.retrieval.attempts)
+                    if result.retrieval.attempts
+                    else (2 if result.retrieval.retried else 1)
+                ),
+                "retry_triggered": result.retrieval.retried,
+                "sufficiency": [
+                    item.model_dump() for item in result.retrieval.attempts
+                ],
+                "titles": list(result.retrieval.titles),
+            }
+            if app.state.effective is not None
+            and app.state.effective.sufficiency
+            and app.state.effective.sufficiency.get("enabled")
+            else None
+        )
+
         message = ChatMessage(
             id=uuid.uuid4().hex,
             text=answer.text,

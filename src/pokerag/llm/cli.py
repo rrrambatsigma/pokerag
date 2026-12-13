@@ -55,8 +55,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sufficiency-threshold",
         type=float,
-        default=0.6,
-        help="ambang sufficiency B4 (0..1)",
+        default=None,
+        help="override ambang sufficiency; default mengikuti ladder",
     )
     parser.add_argument(
         "--load-in-4bit",

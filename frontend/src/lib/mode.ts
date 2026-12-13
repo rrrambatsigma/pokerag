@@ -1,4 +1,4 @@
-import type { Mode, Settings, Variant } from '../types';
+import type { LadderVariant, Mode, Settings, Variant } from '../types';
 
 export const VARIANTS: { value: Variant; label: string; detail: string }[] = [
   { value: 'B0', label: 'B0', detail: 'Model polos, tanpa retrieval.' },
@@ -8,11 +8,13 @@ export const VARIANTS: { value: Variant; label: string; detail: string }[] = [
   { value: 'B4', label: 'B4', detail: 'B3 + planner, sufficiency, verifier.' },
 ];
 
-export function variantDetail(variant: Variant): string {
+export function variantDetail(variant: LadderVariant | string): string {
+  if (variant === 'B5') return 'Adapter B5, generator-only; verifier tetap base.';
+  if (variant === 'B6') return 'Agent tool read-only, temporal check, verifikasi berlapis.';
   return VARIANTS.find((item) => item.value === variant)?.detail ?? '';
 }
 
-export function variantMode(variant: Variant): Mode {
+export function variantMode(variant: LadderVariant | string): Mode {
   if (variant === 'B0' || variant === 'B1') return 'off';
   if (variant === 'B2') return 'dense';
   return 'hybrid';

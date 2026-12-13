@@ -14,12 +14,8 @@ from pathlib import Path
 from pokerag.api.app import DEFAULT_CONFIG, create_app
 from pokerag.api.engine import DEMO_VARIANTS, VariantEngine
 from pokerag.core.logging import get_logger
-from pokerag.llm.agent import AgenticGenerator
 from pokerag.llm.config import load_ladder
-from pokerag.llm.prompts import load_prompt_set
-from pokerag.llm.qwen import QwenGenerator
-from pokerag.llm.temporal import check_temporal
-from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
+from pokerag.llm.execution import GeneratorFactory
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.tools.catalog import load_document_catalog
@@ -32,7 +28,7 @@ LOGGER = get_logger("pokerag.api")
 
 def build_app(args: argparse.Namespace):
     if args.no_generator:
-        return create_app(config_path=args.config)
+        return create_app(config_path=args.config, ladder_path=args.ladder)
 
     ladder = load_ladder(args.ladder)
     ladder.require_pinned()
@@ -40,66 +36,34 @@ def build_app(args: argparse.Namespace):
         raise SystemExit(f"variant tidak dikenal: {args.variant}")
     variant = ladder.configs[args.variant]
     root = Path(args.ladder).resolve().parent.parent
+    seed = ladder.sampling.seeds[0]
 
-    prompts = load_prompt_set(
-        root / variant.system_prompt,
-        root / variant.user_prompt,
-        root / variant.fewshot if variant.fewshot else None,
-    )
-    adapter_path: str | None = None
-    if variant.adapter.enabled and variant.adapter.path:
-        candidate = (
-            root / variant.adapter.path.format(seed=ladder.sampling.seeds[0])
-        ).resolve()
-        if not candidate.exists():
-            raise SystemExit(f"adapter tidak ditemukan: {candidate}")
-        adapter_path = str(candidate)
+    factory = GeneratorFactory(ladder, root)
+    prompts = factory.prompt_set(args.variant)
+    try:
+        base, _adapter_path = factory.build_base(
+            args.variant,
+            prompts,
+            seed=seed,
+            device=args.device,
+            load_in_4bit=args.load_in_4bit,
+        )
+    except FileNotFoundError as error:
+        raise SystemExit(str(error)) from error
 
-    base = QwenGenerator(
-        ladder.base_model,
-        ladder.sampling,
-        prompts,
-        use_evidence=variant.retrieval.mode != "off",
-        device=args.device,
-        load_in_4bit=args.load_in_4bit,
-        adapter_path=adapter_path,
-    )
-
-    generator = base
+    tool_registry = None
     if variant.tools:
         index_cfg = load_retrieval_config(Path(args.config)).index_config()
         catalog = load_document_catalog(index_cfg)
-        registry = build_registry(
+        tool_registry = build_registry(
             catalog,
             variant.tools,
             max_output_chars=ladder.tool_policy.max_output_chars,
             timeout_seconds=ladder.tool_policy.timeout_seconds,
         )
-        generator = AgenticGenerator(
-            base,
-            registry,
-            max_calls=ladder.tool_policy.max_calls,
-            temporal_checker=check_temporal,
-        )
-    if variant.verifier:
-        if ladder.verifier is None:
-            raise SystemExit("config memakai verifier tetapi blok verifier tidak ada")
-        verifier = QwenVerifier(
-            base,
-            (root / ladder.verifier.system_prompt).read_text(encoding="utf-8"),
-            (root / ladder.verifier.user_prompt).read_text(encoding="utf-8"),
-        )
-        generator = VerifyingGenerator(
-            generator,
-            verifier,
-            system_prompt=base.system_text,
-            repair_template=(root / ladder.verifier.repair_user_prompt).read_text(
-                encoding="utf-8"
-            ),
-            max_repairs=ladder.verifier.max_repairs,
-            temporal_checker=check_temporal if variant.tools else None,
-        )
-
+    generator = factory.wrap(
+        base, args.variant, prompts, tool_registry=tool_registry
+    )
     if variant.tools:
         generator.name = "qwen-b6-verified"
 
@@ -117,6 +81,9 @@ def build_app(args: argparse.Namespace):
         reranker=reranker,
         planner=variant.planner,
         variant_name=args.variant,
+        ladder=ladder,
+        ladder_path=args.ladder,
+        load_in_4bit=args.load_in_4bit,
         tools=variant.tools,
         temporal=bool(variant.tools),
         filter_enabled=args.variant in {"B3", "B4", "B5", "B6"},
@@ -135,15 +102,17 @@ def build_app(args: argparse.Namespace):
         engine = VariantEngine(
             ladder=ladder,
             root=root,
+            retrieval=app.state.cfg,
             base=base,
             retriever_for=app.state.pool.get,
             reranker=reranker,
+            seed=seed,
+            load_in_4bit=args.load_in_4bit,
         )
         engine.set_snapshot(app.state.cfg.index_config().snapshot_dir)
         app.state.variant_engine = engine
     app.state.reranker = reranker
 
-    # Warm the fixed index used by B2-B4 so the first chat does not pay for it.
     retriever = app.state.pool.get(ladder.configs["B4"].retrieval.strategy)
     retriever.search("warmup", mode=ladder.configs["B4"].retrieval.mode, top_k=1)
     LOGGER.info("retrieval warmup selesai")

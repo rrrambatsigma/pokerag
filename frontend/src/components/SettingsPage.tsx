@@ -1,4 +1,4 @@
-import { MODE_LABEL, VARIANTS, modeFromSettings, variantDetail } from '../lib/mode';
+import { MODE_LABEL, VARIANTS, modeFromSettings, variantDetail, variantMode } from '../lib/mode';
 import { SNAPSHOT } from '../mock/data';
 import type {
   Generation,
@@ -13,6 +13,7 @@ import { PixelButton, PixelChip, PixelStepper, PixelSwitch } from './ui';
 interface SettingsPageProps {
   settings: Settings;
   health?: HealthInfo | null;
+  effectiveVariant?: string;
   onChange: (patch: Partial<Settings>) => void;
 }
 
@@ -49,10 +50,14 @@ const GENERATIONS: { value: Generation; label: string }[] = [
   { value: 3, label: 'GEN III' },
 ];
 
-export function SettingsPage({ settings, health, onChange }: SettingsPageProps) {
+export function SettingsPage({ settings, health, effectiveVariant, onChange }: SettingsPageProps) {
   const mode = modeFromSettings(settings);
   const filter = settings.filter;
   const filterEnabled = health?.filter ?? true;
+  const locked = Boolean(health);
+  const pinned = Boolean(health?.pinned);
+  const variant = effectiveVariant ?? settings.variant;
+  const effectiveMode = locked ? variantMode(variant) : mode;
 
   const setFilter = (patch: Partial<MetadataFilter>) => {
     const base: MetadataFilter = filter ?? { types: [], typeMode: 'any' };
@@ -82,23 +87,29 @@ export function SettingsPage({ settings, health, onChange }: SettingsPageProps) 
         <div className="card blue">
           <h3>MODE EKSPERIMEN</h3>
           <div className="body">
-            <div className="chips" role="group" aria-label="Varian eksperimen">
-              {VARIANTS.map((variant) => (
-                <PixelChip
-                  key={variant.value}
-                  active={settings.variant === variant.value}
-                  onClick={() => onChange({ variant: variant.value })}
-                >
-                  {variant.label}
-                </PixelChip>
-              ))}
-            </div>
+            {pinned ? (
+              <p className="sub">
+                Varian dikunci oleh server: <b>{variant}</b>. Pilihan varian dinonaktifkan.
+              </p>
+            ) : (
+              <div className="chips" role="group" aria-label="Varian eksperimen">
+                {VARIANTS.map((item) => (
+                  <PixelChip
+                    key={item.value}
+                    active={settings.variant === item.value}
+                    onClick={() => onChange({ variant: item.value })}
+                  >
+                    {item.label}
+                  </PixelChip>
+                ))}
+              </div>
+            )}
             <div className="readout">
               <span>VARIAN</span>
-              <b>{settings.variant}</b>
+              <b>{variant}</b>
             </div>
             <p className="sub" style={{ margin: '8px 0 0' }}>
-              {variantDetail(settings.variant)}
+              {variantDetail(variant)}
             </p>
             <p className="warn" style={{ marginTop: 8 }}>
               Retrieval, chunking, dan top-K mengikuti preset varian ini.
@@ -109,6 +120,19 @@ export function SettingsPage({ settings, health, onChange }: SettingsPageProps) 
         <div className="card blue">
           <h3>PENCARIAN</h3>
           <div className="body">
+            {locked ? (
+              <>
+                <div className="readout">
+                  <span>MODE</span>
+                  <b>{effectiveMode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[effectiveMode]}</b>
+                </div>
+                <p className="sub">
+                  Mode dan strategi mengikuti ladder varian resmi. Kontrol manual hanya
+                  tersedia pada mode stub tanpa backend.
+                </p>
+              </>
+            ) : (
+              <>
             <div className="row">
               <span>
                 Makna teks
@@ -136,31 +160,47 @@ export function SettingsPage({ settings, health, onChange }: SettingsPageProps) 
               <b>{MODE_LABEL[mode]}</b>
             </div>
             {mode === 'off' && <div className="warn">Pilih minimal satu.</div>}
+              </>
+            )}
           </div>
         </div>
 
         <div className="card green">
           <h3>POTONGAN TEKS</h3>
           <div className="body">
-            <div className="chips" role="group" aria-label="Strategi chunking">
-              {STRATEGIES.map((strategy) => (
-                <PixelChip
-                  key={strategy.value}
-                  active={settings.strategy === strategy.value}
-                  onClick={() => onChange({ strategy: strategy.value })}
-                >
-                  {strategy.label}
-                </PixelChip>
-              ))}
-            </div>
-            <div className="row">
-              <span>Jumlah sumber</span>
-              <PixelStepper
-                value={settings.topK}
-                label="Jumlah sumber"
-                onChange={(topK) => onChange({ topK })}
-              />
-            </div>
+            {locked ? (
+              <>
+                <div className="readout">
+                  <span>STRATEGI</span>
+                  <b>{health?.strategy?.toUpperCase() ?? 'HEADING'}</b>
+                </div>
+                <p className="sub">
+                  Chunking dan budget sumber mengikuti ladder varian resmi.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="chips" role="group" aria-label="Strategi chunking">
+                  {STRATEGIES.map((strategy) => (
+                    <PixelChip
+                      key={strategy.value}
+                      active={settings.strategy === strategy.value}
+                      onClick={() => onChange({ strategy: strategy.value })}
+                    >
+                      {strategy.label}
+                    </PixelChip>
+                  ))}
+                </div>
+                <div className="row">
+                  <span>Jumlah sumber</span>
+                  <PixelStepper
+                    value={settings.topK}
+                    label="Jumlah sumber"
+                    onChange={(topK) => onChange({ topK })}
+                  />
+                </div>
+              </>
+            )}
           </div>
         </div>
 

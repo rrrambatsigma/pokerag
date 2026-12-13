@@ -82,6 +82,7 @@ export interface HealthInfo {
   tools: string[];
   temporal: boolean;
   filter: boolean;
+  pinned?: boolean;
 }
 
 export interface Settings {

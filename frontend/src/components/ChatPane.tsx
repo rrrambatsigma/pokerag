@@ -33,6 +33,7 @@ export function ChatPane({
   conversation,
   mode,
   settings,
+  variant,
   filter,
   backendError,
   onSend,
@@ -51,8 +52,8 @@ export function ChatPane({
     <div className="win chat">
       <div className="win-title">
         <span>CHAT</span>
-        <span title={variantDetail(settings.variant)}>
-          {settings.variant} · {mode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[mode]} ·{' '}
+        <span title={variantDetail(variant ?? settings.variant)}>
+          {variant ?? settings.variant} · {mode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[mode]} ·{' '}
           {strategyLabel(settings.strategy)}
         </span>
       </div>
