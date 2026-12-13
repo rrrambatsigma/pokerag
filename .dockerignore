@@ -1,0 +1,14 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.openchamber
+artifacts
+data
+notebooks
+docs
+tests
+frontend/node_modules
+frontend/dist
+*.parquet

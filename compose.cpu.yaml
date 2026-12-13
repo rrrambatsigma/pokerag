@@ -1,0 +1,19 @@
+services:
+  backend:
+    gpus: !reset []
+    environment:
+      CUDA_VISIBLE_DEVICES: ""
+    command:
+      - pokerag-api
+      - --config
+      - ${POKERAG_CONFIG:-configs/retrieval.serve.yaml}
+      - --variant
+      - ${POKERAG_VARIANT:-B4}
+      - --device
+      - cpu
+      - --reranker-device
+      - cpu
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
