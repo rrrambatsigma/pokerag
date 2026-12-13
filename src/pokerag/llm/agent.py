@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
@@ -123,7 +124,10 @@ class AgenticGenerator:
                 )
 
             if call is None:
-                answer = parse_answer(completion.text, evidence)
+                answer = replace(
+                    parse_answer(completion.text, evidence),
+                    call_id=completion.call_id,
+                )
                 if recorder is not None:
                     recorder.parse(
                         completion.call_id,
@@ -208,6 +212,8 @@ class AgenticGenerator:
                                 (evidence[0].chunk_id,) if evidence else ()
                             ),
                             abstained=False,
+                            call_id=completion.call_id,
+                            parse_mode=answer.parse_mode,
                         )
                 return self._final(
                     answer,
@@ -241,7 +247,9 @@ class AgenticGenerator:
                         tool_citations=tuple(dict.fromkeys(cited_docs)),
                         authorization_summary=self._summary(traces, True),
                     )
-                answer = parse_answer(final.text, evidence)
+                answer = replace(
+                    parse_answer(final.text, evidence), call_id=final.call_id
+                )
                 if recorder is not None:
                     recorder.parse(
                         final.call_id,
