@@ -1,8 +1,10 @@
-"""Deterministic evidence sufficiency for B4 adaptive retrieval.
+"""Lexical evidence-coverage diagnostic.
 
 The score answers one narrow question: do the retrieved passages contain the
-content terms the question asks about? It is intentionally lexical and cheap so
-B4 can decide whether to retry before loading the generator.
+content terms the question asks about? It is intentionally lexical and cheap.
+It is not the official sufficiency decision: ADR-0025 uses title match plus
+reranker confidence in ``pokerag.llm.sufficiency``. This module is kept for
+diagnostics and for the adaptive retrieval utility.
 """
 
 from __future__ import annotations

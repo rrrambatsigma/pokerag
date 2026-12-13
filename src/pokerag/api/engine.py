@@ -190,15 +190,5 @@ class VariantEngine:
         self, name: str, question: str, filters=None
     ) -> tuple[Answer, list[Hit]]:
         hits = self.retrieve(name, question, filters)
-        variant = self._variant(name)
-        if (
-            variant.sufficiency
-            and self._ladder.sufficiency is not None
-            and self._reranker is not None
-            and self._matcher is not None
-        ):
-            score, _ = evidence_sufficiency(hits, self._matcher, question=question)
-            if score < self._ladder.sufficiency.threshold:
-                return Answer(text="Not enough evidence in the corpus.", abstained=True), hits
         answer = self._generator(name).generate(question, hits)  # type: ignore[attr-defined]
         return answer, hits

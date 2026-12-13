@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fastapi.testclient import TestClient
 
 from pokerag.api.app import create_app
@@ -214,6 +216,37 @@ def test_chat_passes_the_selected_variant_to_the_engine() -> None:
             json={
                 "message": "What type is Cloyster?",
                 "settings": {
+                    "variant": "B3",
+                    "dense": True,
+                    "bm25": True,
+                    "strategy": "fixed",
+                    "topK": 5,
+                    "filter": {"types": ["water"]},
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    assert engine.calls == [("B3", "What type is Cloyster?")]
+    assert engine.filters[0].types == ("water",)
+    assert response.json()["message"]["variant"] == "B3"
+    assert response.json()["message"]["text"] == "answer from B3"
+
+
+def test_b2_ignores_metadata_filter_for_the_engine() -> None:
+    engine = FakeEngine()
+    retriever = FakeRetriever([hit()])
+    app = create_app(
+        retrievers={"fixed": retriever, "heading": retriever},
+        doc_meta=META,
+        variant_engine=engine,
+    )
+    with TestClient(app) as http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "What type is Cloyster?",
+                "settings": {
                     "variant": "B2",
                     "dense": True,
                     "bm25": True,
@@ -225,10 +258,7 @@ def test_chat_passes_the_selected_variant_to_the_engine() -> None:
         )
 
     assert response.status_code == 200
-    assert engine.calls == [("B2", "What type is Cloyster?")]
-    assert engine.filters[0].types == ("water",)
-    assert response.json()["message"]["variant"] == "B2"
-    assert response.json()["message"]["text"] == "answer from B2"
+    assert engine.filters[0] is None
 
 
 class TooledGenerator:
@@ -324,3 +354,61 @@ def test_chat_passes_metadata_filter_from_settings() -> None:
     assert filters is not None
     assert filters.types == ("fire",)
     assert filters.generations == (1,)
+
+
+class LowReranker:
+    name = "low"
+
+    def __init__(self, score: float = 0.2) -> None:
+        self.score = score
+        self.calls = 0
+
+    def rerank(self, query, hits, top_k):
+        self.calls += 1
+        return [
+            replace(item, score=self.score, rank=index + 1)
+            for index, item in enumerate(list(hits)[:top_k])
+        ]
+
+
+def test_pinned_variant_uses_canonical_sufficiency(monkeypatch) -> None:
+    from pokerag.api import app as app_module
+
+    seen: list[str] = []
+    real = app_module.evidence_sufficiency
+
+    def spy(hits, matcher, *, question):
+        seen.append(question)
+        return real(hits, matcher, question=question)
+
+    monkeypatch.setattr(app_module, "evidence_sufficiency", spy)
+
+    retriever = FakeRetriever([hit()])
+    reranker = LowReranker()
+    app = create_app(
+        retrievers={"heading": retriever},
+        doc_meta=META,
+        reranker=reranker,
+        sufficiency=True,
+        retrieval_retry=True,
+        variant_name="B4",
+        sufficiency_threshold=0.6,
+    )
+    with TestClient(app) as http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "What type is Cloyster?",
+                "settings": {
+                    "dense": True,
+                    "bm25": True,
+                    "strategy": "heading",
+                    "topK": 3,
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    assert seen == ["What type is Cloyster?"]
+    assert response.json()["message"]["retrieval"]["retry_triggered"] is True
+    assert [call[2] for call in retriever.calls] == [20, 40]

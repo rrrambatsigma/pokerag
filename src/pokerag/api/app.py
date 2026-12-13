@@ -27,10 +27,10 @@ from pokerag.api.models import (
     SearchResponse,
     mode_for,
 )
-from pokerag.llm.base import Answer, Generator
+from pokerag.llm.base import Generator
 from pokerag.llm.planner import plan_subqueries
 from pokerag.llm.stub import StubGenerator
-from pokerag.retrieval.adaptive import retrieve_adaptive
+from pokerag.llm.sufficiency import TitleMatcher, evidence_sufficiency
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
 from pokerag.retrieval.filters import MetadataFilter
@@ -39,6 +39,7 @@ from pokerag.retrieval.rerank import Reranker
 from pokerag.retrieval.types import Hit
 
 DEFAULT_CONFIG = "configs/retrieval.v2.yaml"
+FILTER_BLOCKED_VARIANTS = {"B0", "B1", "B2"}
 
 
 class RetrieverLike(Protocol):
@@ -192,6 +193,7 @@ def create_app(
     sufficiency: bool = False,
     retrieval_retry: bool = False,
     sufficiency_threshold: float = 0.6,
+    sufficiency_retry_factor: int = 2,
 ) -> FastAPI:
     cfg = load_retrieval_config(Path(config_path))
     pool: RetrieverPool | MappingPool
@@ -221,11 +223,35 @@ def create_app(
     app.state.sufficiency = sufficiency
     app.state.retrieval_retry = retrieval_retry
     app.state.doc_meta = meta
+    app.state.title_matcher = None
+    app.state.title_matcher = None
 
     def document_meta() -> Mapping[str, DocMeta]:
         if app.state.doc_meta is None:
             app.state.doc_meta = load_doc_meta(cfg.index_config())
         return app.state.doc_meta
+
+    def title_matcher() -> TitleMatcher:
+        if app.state.title_matcher is None:
+            app.state.title_matcher = TitleMatcher.from_snapshot(
+                cfg.index_config().snapshot_dir
+            )
+        return app.state.title_matcher
+
+    def allows_filter(variant: str | None) -> bool:
+        """Metadata filters apply to B3-B6 only, per the ladder."""
+        return bool(filter_enabled) and str(variant) not in FILTER_BLOCKED_VARIANTS
+
+    def title_matcher() -> TitleMatcher:
+        if app.state.title_matcher is None:
+            app.state.title_matcher = TitleMatcher.from_snapshot(
+                cfg.index_config().snapshot_dir
+            )
+        return app.state.title_matcher
+
+    def allows_filter(variant: str | None) -> bool:
+        """Metadata filters apply to B3-B6 only, per the ladder."""
+        return bool(filter_enabled) and str(variant) not in FILTER_BLOCKED_VARIANTS
 
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
@@ -241,7 +267,7 @@ def create_app(
             modes=list(MODES),
             tools=list(app.state.tools),
             temporal=bool(app.state.temporal),
-            filter=bool(app.state.filter_enabled),
+            filter=allows_filter(app.state.variant),
             sufficiency=bool(app.state.sufficiency),
             retry=bool(app.state.retrieval_retry),
         )
@@ -262,7 +288,7 @@ def create_app(
         retriever = pool.get(chosen)
         filters = (
             _filter_from_query(types, generation, doc_id, heading)
-            if filter_enabled
+            if allows_filter(app.state.variant)
             else None
         )
         if mode == "off" or not retrieval_enabled:
@@ -292,7 +318,9 @@ def create_app(
         engine = app.state.variant_engine
         if engine is not None:
             engine_filters = (
-                _filter_from_model(request.settings.filter) if filter_enabled else None
+                _filter_from_model(request.settings.filter)
+                if allows_filter(request.settings.variant)
+                else None
             )
             answer, hits = engine.answer(
                 request.settings.variant, request.message, engine_filters
@@ -321,7 +349,9 @@ def create_app(
         mode = mode_for(request.settings) if retrieval_enabled else "off"
         retriever = pool.get(request.settings.strategy)
         filters = (
-            _filter_from_model(request.settings.filter) if filter_enabled else None
+            _filter_from_model(request.settings.filter)
+            if allows_filter(app.state.variant)
+            else None
         )
         hits: list[Hit] = []
         retrieval_trace = None
@@ -332,47 +362,73 @@ def create_app(
             candidate_k = (
                 max(request.settings.topK, 20) if reranker is not None else request.settings.topK
             )
-            if sufficiency:
-                adaptive = retrieve_adaptive(
-                    question=request.message,
-                    subqueries=subqueries,
-                    search=lambda subquery, top_k, **kwargs: retriever.search(
-                        subquery, mode=mode, top_k=top_k, **kwargs
-                    ),
-                    rerank=reranker.rerank if reranker is not None else None,
-                    top_k=request.settings.topK,
-                    candidate_k=candidate_k,
-                    threshold=sufficiency_threshold,
-                    max_retries=1 if retrieval_retry else 0,
-                    filters=filters,
+            search_kwargs = _search_kwargs(filters)
+            candidates: list[Hit] = []
+            seen: set[str] = set()
+            for subquery in subqueries:
+                for hit in retriever.search(
+                    subquery, mode=mode, top_k=candidate_k, **search_kwargs
+                ):
+                    if hit.chunk_id not in seen:
+                        seen.add(hit.chunk_id)
+                        candidates.append(hit)
+            hits = (
+                reranker.rerank(request.message, candidates, request.settings.topK)
+                if reranker is not None
+                else candidates[: request.settings.topK]
+            )
+            if sufficiency and reranker is not None:
+                score, titles = evidence_sufficiency(
+                    hits, title_matcher(), question=request.message
                 )
-                hits = adaptive.hits
-                retrieval_trace = adaptive.as_dict()
-            else:
-                candidates: list[Hit] = []
-                seen: set[str] = set()
-                for subquery in subqueries:
-                    for hit in retriever.search(
-                        subquery, mode=mode, top_k=candidate_k, **_search_kwargs(filters)
-                    ):
-                        if hit.chunk_id not in seen:
-                            seen.add(hit.chunk_id)
-                            candidates.append(hit)
-                hits = (
-                    reranker.rerank(request.message, candidates, request.settings.topK)
-                    if reranker is not None
-                    else candidates[: request.settings.topK]
-                )
+                attempts = [
+                    {
+                        "attempt": 1,
+                        "score": score,
+                        "threshold": sufficiency_threshold,
+                        "sufficient": score >= sufficiency_threshold,
+                    }
+                ]
+                retried = False
+                if score < sufficiency_threshold and retrieval_retry:
+                    retried = True
+                    seen_ids = {hit.chunk_id for hit in candidates}
+                    wider: list[Hit] = []
+                    for subquery in subqueries:
+                        for hit in retriever.search(
+                            subquery,
+                            mode=mode,
+                            top_k=candidate_k * sufficiency_retry_factor,
+                            **search_kwargs,
+                        ):
+                            if hit.chunk_id not in seen_ids:
+                                seen_ids.add(hit.chunk_id)
+                                wider.append(hit)
+                    if wider:
+                        hits = reranker.rerank(
+                            request.message,
+                            candidates + wider,
+                            request.settings.topK,
+                        )
+                        score, titles = evidence_sufficiency(
+                            hits, title_matcher(), question=request.message
+                        )
+                        attempts.append(
+                            {
+                                "attempt": 2,
+                                "score": score,
+                                "threshold": sufficiency_threshold,
+                                "sufficient": score >= sufficiency_threshold,
+                            }
+                        )
+                retrieval_trace = {
+                    "attempts": 2 if retried else 1,
+                    "retry_triggered": retried,
+                    "sufficiency": attempts,
+                    "titles": list(titles),
+                }
 
-        last_attempt = (
-            (retrieval_trace or {}).get("sufficiency", [{}])[-1]
-            if retrieval_trace
-            else {}
-        )
-        if sufficiency and not last_attempt.get("sufficient", True):
-            answer = Answer(text="Not enough evidence in the corpus.", abstained=True)
-        else:
-            answer = gen.generate(request.message, hits)
+        answer = gen.generate(request.message, hits)
         citations = (
             []
             if answer.abstained or not retrieval_enabled

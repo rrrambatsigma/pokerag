@@ -1,5 +1,8 @@
 # ADR-0020 — Data training B5 dari fakta, bukan dari teks korpus
 
+> Status: dataset dan adapter di ADR ini adalah **pilot SFT v1**. Penggantinya SFT v2 (ADR-0028); hasil pilot tidak dianggap final B5 v2.
+
+
 **Status:** diterima
 **Tanggal:** 2026-11-22
 

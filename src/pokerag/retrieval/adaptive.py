@@ -1,4 +1,8 @@
-"""B4 adaptive retrieval: assess evidence, retry once with a wider pool."""
+"""Adaptive retrieval utility: assess coverage, retry once with a wider pool.
+
+Diagnostic tool only. The official runner, ``VariantEngine`` and pinned API
+variants use ``pokerag.llm.sufficiency`` + retry per ADR-0025.
+"""
 
 from __future__ import annotations
 

@@ -345,15 +345,7 @@ def run_variant(
         hits = hits_by_query[query.query_id]
         retrieval_trace = retrieval_trace_by_query[query.query_id]
         started = time.perf_counter()
-        last_attempt = (
-            (retrieval_trace or {}).get("sufficiency", [{}])[-1]
-            if retrieval_trace
-            else {}
-        )
-        if use_sufficiency and not last_attempt.get("sufficient", True):
-            answer = Answer(text="Not enough evidence in the corpus.", abstained=True)
-        else:
-            answer = generator.generate(query.text, hits)
+        answer = generator.generate(query.text, hits)
         generation_ms = (time.perf_counter() - started) * 1000
 
         predictions.append(

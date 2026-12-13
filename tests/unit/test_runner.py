@@ -20,17 +20,23 @@ LADDER = ROOT / "configs" / "ladder.yaml"
 class LowScoreReranker:
     name = "fake-rerank"
 
+    def __init__(self, score: float = 0.1) -> None:
+        self.score = score
+        self.calls = 0
+
     def rerank(self, query, hits, top_k):
+        self.calls += 1
         return [
-            replace(item, score=0.1, rank=index + 1, source="rerank")
+            replace(item, score=self.score, rank=index + 1, source="rerank")
             for index, item in enumerate(list(hits)[:top_k])
         ]
 
 
-def test_b4_abstains_before_generation_when_evidence_is_insufficient(
+def test_b4_retries_then_generates_when_evidence_stays_insufficient(
     tmp_path: Path,
 ) -> None:
     generator = FakeGenerator()
+    reranker = LowScoreReranker()
     run_dir = run_variant(
         ladder_path=LADDER,
         variant_name="B4",
@@ -38,16 +44,18 @@ def test_b4_abstains_before_generation_when_evidence_is_insufficient(
         limit=1,
         out_root=tmp_path / "runs",
         generator=generator,
-        retriever=FakeRetriever(),
-        reranker=LowScoreReranker(),
+        retriever=SufficiencyRetriever(),
+        reranker=reranker,
     )
 
     prediction = json.loads(
         (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
     )
-    assert prediction["abstained"] is True
+    assert prediction["abstained"] is False
     assert prediction["retrieval"]["retry_triggered"] is True
-    assert generator.calls == []
+    assert prediction["sufficiency"] == 0.1
+    assert reranker.calls == 2
+    assert generator.calls == ["What type is Cloyster?"]
 
 
 def query_file(tmp_path: Path) -> Path:
@@ -104,9 +112,11 @@ class FakeGenerator:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.evidence_sizes: list[int] = []
 
     def generate(self, question: str, evidence) -> Answer:
         self.calls.append(question)
+        self.evidence_sizes.append(len(evidence))
         return Answer(
             text="Cloyster is Water/Ice.",
             cited_chunk_ids=(evidence[0].chunk_id,) if evidence else (),
@@ -481,3 +491,124 @@ def test_runner_forwards_query_filters_and_records_them(tmp_path: Path) -> None:
     assert manifest["extra"]["filters"] == {
         "q1": {"types": ["fire"], "generations": [1]}
     }
+
+
+class WideRetriever:
+    index_version = "idx123"
+    strategy = "heading"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    def search(self, query: str, mode: str = "hybrid", top_k: int = 5, filters=None):
+        self.calls.append((query, top_k))
+        return [
+            replace(hit(), chunk_id=f"c{index}", rank=index + 1)
+            for index in range(12)
+        ]
+
+    def close(self) -> None:
+        return None
+
+
+def no_title_query_file(tmp_path: Path) -> Path:
+    path = tmp_path / "no-title.csv"
+    path.write_text(
+        "query_id,text,slice\nq1,Describe the habitat of the creature in this passage.,single_hop\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_no_title_match_still_reaches_the_generator(tmp_path: Path) -> None:
+    generator = FakeGenerator()
+    reranker = RetryReranker(first=0.9, after_retry=0.9)
+
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=no_title_query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=generator,
+        retriever=FakeRetriever(),
+        reranker=reranker,
+    )
+
+    prediction = json.loads(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert prediction["sufficiency"] == pytest.approx(0.45)
+    assert prediction["retrieval"]["retry_triggered"] is True
+    assert prediction["abstained"] is False
+    assert generator.calls == ["Describe the habitat of the creature in this passage."]
+
+
+def test_retry_runs_at_most_once(tmp_path: Path) -> None:
+    retriever = SufficiencyRetriever()
+    reranker = RetryReranker(first=0.1, after_retry=0.2)
+
+    run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=retriever,
+        reranker=reranker,
+    )
+
+    retry_calls = [call for call in retriever.calls if call[2] == 40]
+    assert len(retry_calls) == 1
+    assert reranker.calls == 2
+
+
+def test_final_evidence_budget_stays_five(tmp_path: Path) -> None:
+    generator = FakeGenerator()
+    retriever = WideRetriever()
+
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=generator,
+        retriever=retriever,
+        reranker=RetryReranker(first=0.9, after_retry=0.9),
+    )
+
+    prediction = json.loads(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert generator.evidence_sizes == [5]
+    assert len(prediction["citations"]) <= 5
+    query_calls = [call for call in retriever.calls if call[0] != "warmup"]
+    assert [call[1] for call in query_calls] == [20]
+
+
+def test_runner_uses_canonical_sufficiency(monkeypatch, tmp_path: Path) -> None:
+    from pokerag.llm import runner as runner_module
+
+    seen: list[str] = []
+    real = runner_module.evidence_sufficiency
+
+    def spy(hits, matcher, *, question):
+        seen.append(question)
+        return real(hits, matcher, question=question)
+
+    monkeypatch.setattr(runner_module, "evidence_sufficiency", spy)
+
+    run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=SufficiencyRetriever(),
+        reranker=RetryReranker(first=0.9, after_retry=0.9),
+    )
+
+    assert seen == ["What type is Cloyster?"]

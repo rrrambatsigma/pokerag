@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from pokerag.api.engine import PromptGenerator, VariantEngine
@@ -92,3 +93,79 @@ def test_b4_repair_path_does_not_raise_attribute_error():
     assert answer.abstained is True
     assert "strict claim verifier" in base.prompts[1]
     assert len(base.prompts) == 4  # answer, verdict, repair, verdict
+
+
+class CountingRetriever:
+    index_version = "idx"
+    strategy = "heading"
+
+    def __init__(self) -> None:
+        self.calls: list[int] = []
+
+    def search(self, query: str, mode: str = "hybrid", top_k: int = 5, filters=None):
+        self.calls.append(top_k)
+        return [
+            replace(hit(), chunk_id=f"c{index}", rank=index + 1)
+            for index in range(12)
+        ]
+
+    def close(self) -> None:
+        return None
+
+
+class SeqReranker:
+    name = "seq"
+
+    def __init__(self, scores: list[float]) -> None:
+        self.scores = scores
+        self.calls = 0
+
+    def rerank(self, query, hits, top_k):
+        score = self.scores[min(self.calls, len(self.scores) - 1)]
+        self.calls += 1
+        return [
+            replace(item, score=score, rank=index + 1)
+            for index, item in enumerate(list(hits)[:top_k])
+        ]
+
+
+def build_engine(retriever, reranker):
+    ladder = load_ladder(LADDER)
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        base=RepairBase(),  # type: ignore[arg-type]
+        retriever_for=lambda strategy: retriever,
+        reranker=reranker,
+    )
+    engine.set_snapshot(ROOT / "artifacts/corpus/pokerag-corpus-v2")
+    return engine
+
+
+def test_engine_retries_once_and_keeps_final_top_k():
+    retriever = CountingRetriever()
+    reranker = SeqReranker([0.2, 0.9])
+    engine = build_engine(retriever, reranker)
+
+    hits = engine.retrieve("B4", "What type is Cloyster?")
+
+    assert retriever.calls == [20, 40]
+    assert len(hits) <= 5
+
+
+def test_engine_uses_canonical_sufficiency(monkeypatch):
+    from pokerag.api import engine as engine_module
+
+    seen: list[str] = []
+    real = engine_module.evidence_sufficiency
+
+    def spy(hits, matcher, *, question):
+        seen.append(question)
+        return real(hits, matcher, question=question)
+
+    monkeypatch.setattr(engine_module, "evidence_sufficiency", spy)
+    engine = build_engine(CountingRetriever(), SeqReranker([0.9]))
+
+    engine.retrieve("B4", "What type is Cloyster?")
+
+    assert seen == ["What type is Cloyster?"]

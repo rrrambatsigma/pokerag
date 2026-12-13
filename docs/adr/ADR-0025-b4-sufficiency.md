@@ -1,6 +1,6 @@
 # ADR-0025 — B4: skor kecukupan evidence dan satu retry retrieval
 
-**Status:** diterima
+**Status:** diterima (ditegaskan ulang 2026-12-13)
 **Tanggal:** 2026-11-23
 
 ## Konteks
@@ -24,6 +24,29 @@ tidak dipakai; tidak ada skor maupun retry. Audit kode menemukan gap itu.
    Forest".
 5. **Setiap prediksi mencatat** `sufficiency`, `sufficiency_titles`, dan
    `retried`; manifest mencatat ambang, faktor retry, dan jumlah retry.
+
+## Anggaran retrieval kanonik
+
+Berlaku sama untuk offline runner, `VariantEngine` B0-B4, dan pinned variant B5-B6:
+
+| Tahap | Nilai |
+| --- | --- |
+| Chunking | heading untuk B2-B6 |
+| Kandidat awal | 20 passage per subquery (`reranker.candidates`) |
+| Kandidat retry | 40 passage (faktor 2, satu kali) |
+| Evidence final | top-5, tidak diperbesar saat retry |
+| Retry | maksimal satu, hanya jika skor < 0,6 dan reranker tersedia |
+| Deduplikasi | berdasarkan `chunk_id`, sebelum rerank |
+| Subquery | hasil planner dipertahankan apa adanya |
+| Filter metadata | hanya B3-B6 |
+
+Kedalaman internal dense dan BM25 mengikuti `configs/retrieval.*.yaml` dan tidak
+diubah oleh retry; yang diperbesar hanya jumlah kandidat yang diminta ke
+retriever. Skor leksikal di `retrieval/sufficiency.py` dipertahankan sebagai
+diagnostik dan tidak lagi memicu retry atau abstain pada jalur resmi.
+
+Run resmi lewat `pokerag-generate` memakai konfigurasi ladder. Setelan retrieval
+di frontend hanya untuk demo, bukan sumber angka resmi.
 
 ## Bukti
 

@@ -123,7 +123,12 @@ def build_app(args: argparse.Namespace):
         retrieval_enabled=variant.retrieval.mode != "off",
         sufficiency=variant.sufficiency,
         retrieval_retry=variant.sufficiency,
-        sufficiency_threshold=0.6,
+        sufficiency_threshold=(
+            ladder.sufficiency.threshold if ladder.sufficiency else 0.6
+        ),
+        sufficiency_retry_factor=(
+            ladder.sufficiency.retry_factor if ladder.sufficiency else 2
+        ),
     )
 
     if args.variant in DEMO_VARIANTS:
