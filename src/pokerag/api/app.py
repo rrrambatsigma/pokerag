@@ -21,6 +21,8 @@ from pokerag.api.models import (
     ChatMessage,
     ChatRequest,
     ChatResponse,
+    ChunkDetail,
+    ChunkResponse,
     Citation,
     FilterModel,
     HealthResponse,
@@ -42,6 +44,8 @@ from pokerag.llm.trace_recorder import TraceRecorder
 from pokerag.llm.trace import CitationsDetail
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.document_meta import DocMeta, load_doc_meta
+from pokerag.retrieval.corpus import load_chunks
+from pokerag.retrieval.checks import verify_manifest
 from pokerag.retrieval.filters import MetadataFilter
 from pokerag.retrieval.pipeline import Retriever
 from pokerag.retrieval.rerank import Reranker
@@ -255,6 +259,7 @@ def create_app(
     app.state.ladder_root = root
     app.state.effective = effective
     app.state.generator_factory = factory
+    app.state.chunk_cache = {}
 
     def document_meta() -> Mapping[str, DocMeta]:
         if app.state.doc_meta is None:
@@ -291,10 +296,96 @@ def create_app(
             sufficiency=bool(app.state.sufficiency),
             retry=bool(app.state.retrieval_retry),
             pinned=app.state.variant_engine is None,
+            engine=app.state.variant_engine is not None,
+            selectable_variants=(
+                list(app.state.variant_engine.variant_names())
+                if app.state.variant_engine is not None
+                else [app.state.variant]
+            ),
+            adapters={
+                name: cfg_variant.adapter.path
+                for name, cfg_variant in ladder.configs.items()
+                if cfg_variant.adapter.enabled and cfg_variant.adapter.path
+            },
+            effective=(
+                app.state.variant_engine.effective_config(app.state.variant).model_dump()
+                if app.state.variant_engine is not None
+                and app.state.variant in app.state.variant_engine.variant_names()
+                else (
+                    app.state.effective.model_dump()
+                    if app.state.effective is not None
+                    else None
+                )
+            ),
             qdrant=index_cfg.qdrant.url or "embedded",
             dense_search=(
                 "exact" if cfg.dense_search.exact else "ann"
             ),
+        )
+
+    @app.get("/api/chunks", response_model=ChunkResponse)
+    def chunks(
+        ids: str = Query(..., min_length=1, max_length=2000),
+        snapshot: str | None = None,
+        strategy: str | None = None,
+        index_version: str | None = None,
+    ) -> ChunkResponse:
+        requested = [item.strip() for item in ids.split(",") if item.strip()]
+        if not requested:
+            raise HTTPException(status_code=400, detail="ids kosong")
+        if len(requested) > 50:
+            raise HTTPException(status_code=400, detail="maksimal 50 chunk per permintaan")
+        index_cfg = cfg.index_config()
+        chosen = strategy or cfg.strategy
+        if snapshot is not None and snapshot != index_cfg.snapshot:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"snapshot {snapshot} tidak tersedia; server memakai "
+                    f"{index_cfg.snapshot}"
+                ),
+            )
+        if chosen not in ("fixed", "heading", "hierarchical"):
+            raise HTTPException(status_code=400, detail=f"strategy tidak dikenal: {chosen}")
+        manifest = verify_manifest(index_cfg, chosen)
+        actual_version = str(manifest.get("index_version", ""))
+        if index_version is not None and index_version != actual_version:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"index {index_version} tidak tersedia; server memakai "
+                    f"{actual_version}"
+                ),
+            )
+        cache_key = (chosen, actual_version)
+        table = app.state.chunk_cache.get(cache_key)
+        if table is None:
+            table = load_chunks(index_cfg, chosen)
+            app.state.chunk_cache[cache_key] = table
+        items: list[ChunkDetail] = []
+        missing: list[str] = []
+        for chunk_id in requested:
+            chunk = table.get(chunk_id)
+            if chunk is None:
+                missing.append(chunk_id)
+                continue
+            items.append(
+                ChunkDetail(
+                    chunk_id=chunk.chunk_id,
+                    doc_id=chunk.doc_id,
+                    text=chunk.text,
+                    heading_path=list(chunk.heading_path),
+                    char_start=chunk.char_start,
+                    char_end=chunk.char_end,
+                    url=chunk.url,
+                )
+            )
+        return ChunkResponse(
+            snapshot=index_cfg.snapshot,
+            strategy=chosen,
+            index_version=actual_version,
+            items=items,
+            missing=missing,
         )
 
     @app.get("/api/search", response_model=SearchResponse)
@@ -354,6 +445,7 @@ def create_app(
                 if request.include_trace
                 else None
             )
+            result = None
             if hasattr(engine, "execute"):
                 result = engine.execute(
                     request.settings.variant,
@@ -384,9 +476,27 @@ def create_app(
                 text=answer.text,
                 createdAt=int(time.time() * 1000),
                 citations=citations,
+                toolCalls=list(answer.tool_trace),
+                authorization=answer.authorization_summary,
+                temporal=answer.temporal,
+                verification=answer.verification,
+                retrieval=(
+                    {
+                        "attempts": len(result.retrieval.attempts),
+                        "retry_triggered": result.retrieval.retried,
+                        "sufficiency": [
+                            item.model_dump() for item in result.retrieval.attempts
+                        ],
+                        "titles": list(result.retrieval.titles),
+                    }
+                    if result is not None and result.retrieval.attempts
+                    else None
+                ),
                 settings=request.settings,
                 pending=False,
                 variant=request.settings.variant,
+                sufficiency=(result.retrieval.sufficiency if result is not None else None),
+                retried=(result.retrieval.retried if result is not None else None),
             )
             return ChatResponse(
                 message=message,

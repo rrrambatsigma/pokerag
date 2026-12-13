@@ -26,29 +26,30 @@ export function TopBar({
       </div>
 
       <div className="tabs" role="tablist" aria-label="Bagian aplikasi">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'chat'}
-          className={`tab ${tab === 'chat' ? 'active' : ''}`.trim()}
-          onClick={() => onTab('chat')}
-        >
-          CHAT
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'settings'}
-          className={`tab ${tab === 'settings' ? 'active' : ''}`.trim()}
-          onClick={() => onTab('settings')}
-        >
-          SETELAN
-        </button>
+        {([
+          ['chat', 'CHAT'],
+          ['inspector', 'INSPECTOR'],
+          ['compare', 'COMPARE'],
+          ['settings', 'SETELAN'],
+        ] as const).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={tab === value}
+            className={`tab ${tab === value ? 'active' : ''}`.trim()}
+            onClick={() => onTab(value)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      <button type="button" className="btn blue only-mobile" onClick={onOpenHistory}>
-        RIWAYAT
-      </button>
+      {tab === 'chat' && (
+        <button type="button" className="btn blue only-mobile" onClick={onOpenHistory}>
+          RIWAYAT
+        </button>
+      )}
 
       <div className="spacer" />
 

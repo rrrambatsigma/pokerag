@@ -217,6 +217,10 @@ class TraceRecorder:
             detail=f"{kind}:{call_id}",
             event_id=call_id,
         )
+        for event in self.trace.events:
+            if event.event_id == call_id:
+                event.timing = StageTiming(duration_ms=round(duration_ms, 3))
+                break
         self.trace.generation_calls.append(
             ModelCallTrace(
                 call_id=call_id,

@@ -4,6 +4,7 @@ import { modeFromSettings } from '../lib/mode';
 import { emptyConversation, newId, titleFromText } from '../lib/conversations';
 import { loadState, saveState } from '../lib/storage';
 import { askApi, getHealth } from '../api/client';
+import type { ExecutionTrace } from '../trace/types';
 
 export function useChatStore() {
   const [state, setState] = useState<UiState>(() => loadState());
@@ -67,7 +68,11 @@ export function useChatStore() {
   }, []);
 
   const send = useCallback(
-    async (text: string, settings: Settings) => {
+    async (
+      text: string,
+      settings: Settings,
+      onTrace?: (messageId: string, trace: ExecutionTrace) => void,
+    ) => {
       const trimmed = text.trim();
       const retrievalOff = modeFromSettings(settings) === 'off';
       const allowsNoRetrieval =
@@ -119,6 +124,7 @@ export function useChatStore() {
         temporal?: Message['temporal'];
         verification?: Message['verification'];
         error?: boolean;
+        traceId?: string;
       }) => {
         setState((prev) => ({
           ...prev,
@@ -141,6 +147,7 @@ export function useChatStore() {
                           temporal: answer.temporal,
                           verification: answer.verification,
                           error: answer.error,
+                          traceId: answer.traceId,
                         },
                   ),
                 },
@@ -149,7 +156,19 @@ export function useChatStore() {
       };
 
       try {
-        replaceAssistant(await askApi(trimmed, settings));
+        const answer = await askApi(trimmed, settings, {
+          includeTrace: settings.traceEnabled !== false,
+        });
+        if (answer.trace) onTrace?.(assistantId, answer.trace);
+        replaceAssistant({
+          text: answer.text,
+          citations: answer.citations,
+          toolCalls: answer.toolCalls,
+          authorization: answer.authorization,
+          temporal: answer.temporal,
+          verification: answer.verification,
+          traceId: answer.trace?.trace_id,
+        });
       } catch (error) {
         console.error('PokeRAG API tidak tersedia.', error);
         replaceAssistant({

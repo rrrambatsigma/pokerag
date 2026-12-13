@@ -22,11 +22,11 @@ export type Strategy = 'fixed' | 'heading' | 'hierarchical';
 
 export type Mode = 'hybrid' | 'dense' | 'bm25' | 'off';
 
-export type Tab = 'chat' | 'settings';
+export type Tab = 'chat' | 'inspector' | 'compare' | 'settings';
 
-export type Variant = 'B0' | 'B1' | 'B2' | 'B3' | 'B4';
+export type Variant = 'B0' | 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6';
 
-export type LadderVariant = Variant | 'B5' | 'B6';
+export type LadderVariant = Variant;
 
 export type Generation = 1 | 2 | 3;
 
@@ -83,6 +83,10 @@ export interface HealthInfo {
   temporal: boolean;
   filter: boolean;
   pinned?: boolean;
+  engine?: boolean;
+  selectable_variants?: string[];
+  adapters?: Record<string, string>;
+  effective?: Record<string, unknown> | null;
 }
 
 export interface Settings {
@@ -92,6 +96,7 @@ export interface Settings {
   strategy: Strategy;
   topK: number;
   filter?: MetadataFilter;
+  traceEnabled?: boolean;
 }
 
 export interface Citation {
@@ -121,6 +126,7 @@ export interface Message {
   settings?: Settings;
   pending?: boolean;
   error?: boolean;
+  traceId?: string;
 }
 
 export interface Conversation {

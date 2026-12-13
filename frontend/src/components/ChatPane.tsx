@@ -20,6 +20,7 @@ interface ChatPaneProps {
   backendError?: boolean;
   onSend: (text: string) => void;
   onOpenCitation: (citation: Citation) => void;
+  onInspectTrace?: (traceId: string) => void;
 }
 
 function filterLabel(filter?: MetadataFilter): string {
@@ -38,6 +39,7 @@ export function ChatPane({
   backendError,
   onSend,
   onOpenCitation,
+  onInspectTrace,
 }: ChatPaneProps) {
   const endRef = useRef<HTMLDivElement>(null);
   const messages = conversation?.messages ?? [];
@@ -94,7 +96,12 @@ export function ChatPane({
           </div>
         ) : (
           messages.map((message) => (
-            <MessageBubble key={message.id} message={message} onOpenCitation={onOpenCitation} />
+            <MessageBubble
+              key={message.id}
+              message={message}
+              onOpenCitation={onOpenCitation}
+              onInspect={onInspectTrace}
+            />
           ))
         )}
         <div ref={endRef} />

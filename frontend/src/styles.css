@@ -1272,3 +1272,276 @@ input {
   font-family: var(--mono);
   font-size: 11px;
 }
+
+/* ---------------------------------------------------------- inspector */
+.layout.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.trace-inspector,
+.compare-page {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.trace-head,
+.compare-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--paper3);
+  font-size: 10px;
+}
+
+.trace-timeline {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 10px;
+  background: var(--surface-2, var(--paper2));
+}
+
+.trace-event {
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  padding: 4px 6px;
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--paper3);
+  font-size: 9px;
+}
+
+.trace-event.running { border-style: dashed; }
+.trace-event.error { background: #fdf1ef; border-color: var(--red); }
+.trace-event.skipped { opacity: 0.7; }
+.trace-event.not_recorded { border-style: dotted; opacity: 0.7; }
+
+.trace-status {
+  border-radius: 999px;
+  padding: 1px 8px;
+  border: 2px solid var(--ink);
+  background: var(--paper3);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.trace-status.completed { background: #eef8f1; border-color: #2f8f52; }
+.trace-status.error { background: #fdf1ef; border-color: var(--red); }
+.trace-status.skipped { background: #f2efe4; border-style: dashed; }
+.trace-status.not_recorded { border-style: dotted; }
+.trace-status.abstained { background: #fdf7e7; border-color: var(--gold); }
+
+.trace-warning {
+  margin: 6px 10px;
+  padding: 6px 8px;
+  border: 2px solid var(--orange-d);
+  background: #fdf4e7;
+  font-size: 10px;
+}
+
+.trace-tabs {
+  padding: 8px 10px 0;
+  border-bottom: 2px solid var(--ink);
+}
+
+.trace-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+
+.trace-stack { display: flex; flex-direction: column; gap: 10px; }
+
+.trace-card {
+  border: 2px solid var(--ink);
+  background: var(--paper3);
+  padding: 8px 10px;
+}
+
+.trace-card h3 {
+  margin: 0 0 6px;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+
+.trace-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  font-size: 10px;
+}
+
+.trace-kv span { color: var(--ink3); }
+.trace-kv b { overflow-wrap: anywhere; }
+
+.trace-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.trace-table-wrap { margin: 6px 0; }
+.trace-table-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  margin-bottom: 4px;
+}
+.trace-table-head span { color: var(--ink3); margin-right: auto; }
+
+.trace-table-scroll,
+.compare-scroll {
+  overflow-x: auto;
+}
+
+.trace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+  background: var(--paper3);
+}
+
+.trace-table th,
+.trace-table td {
+  border: 1px solid var(--line, #d9d4c2);
+  padding: 3px 6px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.trace-table th { background: var(--paper2); position: sticky; top: 0; }
+.trace-table td.mono { font-family: var(--mono); overflow-wrap: anywhere; }
+
+.trace-details {
+  border: 1px dashed var(--ink3);
+  margin: 6px 0;
+  padding: 4px 6px;
+  font-size: 10px;
+}
+
+.trace-details summary { cursor: pointer; }
+
+.trace-pre {
+  margin: 4px 0;
+  padding: 6px;
+  background: #f4efdd;
+  border: 1px solid #d9d4c2;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+}
+
+.trace-pre.raw-json { max-height: none; }
+
+.trace-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.trace-passage {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.trace-empty { color: var(--ink3); font-size: 10px; padding: 8px; }
+
+.trace-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 9px;
+  color: var(--ink2);
+  margin: 4px 0;
+}
+
+.rrf-bars { display: flex; flex-direction: column; gap: 2px; min-width: 90px; }
+.rrf-bars span { display: flex; align-items: center; gap: 4px; }
+.rrf-bars i { display: block; height: 6px; background: var(--chart-1, var(--blue)); min-width: 2px; }
+.rrf-bars i.bm25 { background: var(--chart-2, var(--orange)); }
+.rrf-bars b { font-size: 8px; color: var(--ink3); }
+
+.import-button { position: relative; overflow: hidden; cursor: pointer; }
+.import-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+.citation-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  font-size: 10px;
+}
+
+.stage-matrix { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.compare-variants { display: flex; flex-wrap: wrap; gap: 8px; }
+.compare-check { display: flex; align-items: center; gap: 4px; font-size: 10px; }
+.compare-note { padding: 6px 10px; font-size: 9px; color: var(--ink3); border-bottom: 2px solid var(--ink); }
+.compare-table td { min-width: 150px; }
+.compare-controls textarea {
+  width: 100%;
+  border: 2px solid var(--ink);
+  background: var(--paper3);
+  padding: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  resize: vertical;
+}
+
+.trace-import-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(34, 48, 71, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 20;
+}
+
+.trace-import-dialog {
+  background: var(--paper2);
+  border: 3px solid var(--ink);
+  padding: 12px;
+  max-width: 520px;
+  width: 100%;
+  max-height: 80vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trace-import-list { display: flex; flex-direction: column; gap: 4px; }
+
+@media (max-width: 820px) {
+  .trace-grid-2 { grid-template-columns: 1fr; }
+  .trace-kv { grid-template-columns: 1fr; }
+  .trace-head { font-size: 9px; }
+}
+
+.trace-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 4px;
+}
+
+.trace-tabs .tab { flex: 0 0 auto; }
+
+@media (max-width: 820px) {
+  .trace-head { align-items: flex-start; }
+  .trace-timeline { padding: 6px; }
+  .trace-event { min-width: 100px; }
+  .compare-controls textarea { font-size: 12px; }
+}

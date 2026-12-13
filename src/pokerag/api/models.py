@@ -30,7 +30,7 @@ class FilterModel(BaseModel):
 class SettingsModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    variant: Literal["B0", "B1", "B2", "B3", "B4"] = "B4"
+    variant: Literal["B0", "B1", "B2", "B3", "B4", "B5", "B6"] = "B4"
     dense: bool = True
     bm25: bool = True
     strategy: Literal["fixed", "heading", "hierarchical"] = "heading"
@@ -80,6 +80,24 @@ class ChatResponse(BaseModel):
     trace: dict | None = None
 
 
+class ChunkDetail(BaseModel):
+    chunk_id: str
+    doc_id: str
+    text: str
+    heading_path: list[str] = Field(default_factory=list)
+    char_start: int
+    char_end: int
+    url: str = ""
+
+
+class ChunkResponse(BaseModel):
+    snapshot: str
+    strategy: str
+    index_version: str
+    items: list[ChunkDetail] = Field(default_factory=list)
+    missing: list[str] = Field(default_factory=list)
+
+
 class SearchResponse(BaseModel):
     query: str
     mode: str
@@ -103,6 +121,10 @@ class HealthResponse(BaseModel):
     sufficiency: bool = False
     retry: bool = False
     pinned: bool = False
+    engine: bool = False
+    selectable_variants: list[str] = Field(default_factory=list)
+    adapters: dict = Field(default_factory=dict)
+    effective: dict | None = None
     qdrant: str = "embedded"
     dense_search: str = "exact"
 

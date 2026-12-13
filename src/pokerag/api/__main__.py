@@ -61,16 +61,22 @@ def build_app(args: argparse.Namespace):
         raise SystemExit(str(error)) from error
 
     tool_registry = None
-    if variant.tools:
+    tool_variants = [
+        name for name, item in ladder.configs.items() if item.tools
+    ]
+    if tool_variants:
         catalog = load_document_catalog(retrieval_cfg.index_config())
         tool_registry = build_registry(
             catalog,
-            variant.tools,
+            ladder.configs[tool_variants[0]].tools,
             max_output_chars=ladder.tool_policy.max_output_chars,
             timeout_seconds=ladder.tool_policy.timeout_seconds,
         )
     generator = factory.wrap(
-        base, config, prompts, tool_registry=tool_registry
+        base,
+        config,
+        prompts,
+        tool_registry=tool_registry if variant.tools else None,
     )
     if variant.tools:
         generator.name = "qwen-b6-verified"
@@ -118,6 +124,7 @@ def build_app(args: argparse.Namespace):
             base=base,
             retriever_for=app.state.pool.get,
             reranker=reranker,
+            tool_registry=tool_registry,
             seed=seed,
             load_in_4bit=args.load_in_4bit,
             reranker_device=(

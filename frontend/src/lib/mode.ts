@@ -6,6 +6,8 @@ export const VARIANTS: { value: Variant; label: string; detail: string }[] = [
   { value: 'B2', label: 'B2', detail: 'Dense retrieval, fixed chunk, top-5.' },
   { value: 'B3', label: 'B3', detail: 'Hybrid retrieval dan reranker.' },
   { value: 'B4', label: 'B4', detail: 'B3 + planner, sufficiency, verifier.' },
+  { value: 'B5', label: 'B5', detail: 'Adapter pilot SFT v1, generator-only; verifier tetap base.' },
+  { value: 'B6', label: 'B6', detail: 'Agent tool read-only, temporal check, verifikasi berlapis.' },
 ];
 
 export function variantDetail(variant: LadderVariant | string): string {

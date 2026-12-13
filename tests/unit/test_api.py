@@ -422,3 +422,22 @@ def test_pinned_variant_uses_canonical_sufficiency(monkeypatch) -> None:
     assert retrieval["retry_triggered"] is True
     assert retrieval["sufficiency"][0]["score"] == 0.2
     assert [call[2] for call in retriever.calls] == [20, 40]
+
+
+def test_chunks_rejects_snapshot_and_index_mismatch() -> None:
+    http, _ = client()
+    with http:
+        snapshot = http.get("/api/health").json()["snapshot"]
+        bad_snapshot = http.get(
+            "/api/chunks", params={"ids": "c1", "snapshot": "other-snapshot"}
+        )
+        bad_index = http.get(
+            "/api/chunks", params={"ids": "c1", "index_version": "deadbeef"}
+        )
+        missing = http.get(
+            "/api/chunks", params={"ids": "tidak-ada", "snapshot": snapshot}
+        )
+    assert bad_snapshot.status_code == 409
+    assert bad_index.status_code == 409
+    assert missing.status_code == 200
+    assert missing.json()["missing"] == ["tidak-ada"]

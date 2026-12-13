@@ -18,9 +18,10 @@ function temporalTone(status?: string): string {
 interface MessageBubbleProps {
   message: Message;
   onOpenCitation: (citation: Citation) => void;
+  onInspect?: (traceId: string) => void;
 }
 
-export function MessageBubble({ message, onOpenCitation }: MessageBubbleProps) {
+export function MessageBubble({ message, onOpenCitation, onInspect }: MessageBubbleProps) {
   if (message.role === 'user') {
     return <div className="bubble user">{message.text}</div>;
   }
@@ -73,6 +74,14 @@ export function MessageBubble({ message, onOpenCitation }: MessageBubbleProps) {
               {message.temporal?.reason && <p>{message.temporal.reason}</p>}
               {message.verification?.reason && <p>{message.verification.reason}</p>}
             </details>
+          </div>
+        )}
+
+        {!message.pending && message.traceId && onInspect && (
+          <div className="answer-actions">
+            <button className="btn small" onClick={() => onInspect(message.traceId!)}>
+              Inspect trace
+            </button>
           </div>
         )}
 

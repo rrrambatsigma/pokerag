@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bm25: true,
   strategy: 'heading',
   topK: 5,
+  traceEnabled: true,
 };
 
 export function wikiUrl(title: string): string {

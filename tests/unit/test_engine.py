@@ -173,3 +173,54 @@ def test_engine_uses_canonical_sufficiency(monkeypatch):
     engine.retrieve("B4", "What type is Cloyster?")
 
     assert seen == ["What type is Cloyster?"]
+
+
+class AgentFakeBase:
+    system_text = "system"
+
+    def messages(self, question, evidence):
+        return [{"role": "user", "content": question}]
+
+    def complete(self, messages, max_new_tokens=None, use_adapter=True):
+        system = messages[0]["content"]
+        if "strict claim verifier" in system:
+            return Completion(text='{"supported": true, "reason": "ok"}', prompt_tokens=1, completion_tokens=1)
+        return Completion(
+            text='{"answer": "ok", "citations": [], "abstain": false}',
+            prompt_tokens=1,
+            completion_tokens=1,
+        )
+
+
+class FakeRegistry:
+    names = ("document_version", "generation_check")
+
+    def execute(self, name, arguments):
+        raise AssertionError("tool tidak boleh dipanggil pada smoke ini")
+
+    def schema_sha256(self):
+        return "schema"
+
+
+def test_engine_switches_b4_b6_b4_without_tools() -> None:
+    ladder = load_ladder(LADDER)
+    engine = VariantEngine(
+        ladder=ladder,
+        root=ROOT,
+        retrieval=load_retrieval_config(ROOT / "configs/retrieval.serve.yaml"),
+        base=AgentFakeBase(),  # type: ignore[arg-type]
+        retriever_for=lambda _strategy: Retriever(),
+        reranker=Reranker(),
+        tool_registry=FakeRegistry(),
+    )
+    engine.set_snapshot(ROOT / "artifacts/corpus/pokerag-corpus-v2")
+
+    b4 = engine.execute("B4", "What type is Cloyster?")
+    b6 = engine.execute("B6", "What type is Cloyster?")
+    b4_again = engine.execute("B4", "What type is Cloyster?")
+
+    assert b4.answer.tool_trace == ()
+    assert b6.answer.tool_trace == ()
+    assert b6.answer.verified is True
+    assert b4_again.answer.tool_trace == ()
+    assert "B6" in engine.variant_names()

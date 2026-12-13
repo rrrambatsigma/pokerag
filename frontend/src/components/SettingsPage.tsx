@@ -58,6 +58,8 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
   const pinned = Boolean(health?.pinned);
   const variant = effectiveVariant ?? settings.variant;
   const effectiveMode = locked ? variantMode(variant) : mode;
+  const selectable = new Set(health?.selectable_variants ?? VARIANTS.map((item) => item.value));
+  const variants = VARIANTS.filter((item) => selectable.has(item.value));
 
   const setFilter = (patch: Partial<MetadataFilter>) => {
     const base: MetadataFilter = filter ?? { types: [], typeMode: 'any' };
@@ -93,7 +95,7 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
               </p>
             ) : (
               <div className="chips" role="group" aria-label="Varian eksperimen">
-                {VARIANTS.map((item) => (
+                {variants.map((item) => (
                   <PixelChip
                     key={item.value}
                     active={settings.variant === item.value}
@@ -114,6 +116,17 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
             <p className="warn" style={{ marginTop: 8 }}>
               Retrieval, chunking, dan top-K mengikuti preset varian ini.
             </p>
+            <div className="row">
+              <span>
+                Rekam trace
+                <span className="sub">disimpan di memori, tidak di localStorage</span>
+              </span>
+              <PixelSwitch
+                checked={settings.traceEnabled !== false}
+                label="Rekam trace eksekusi"
+                onChange={(traceEnabled) => onChange({ traceEnabled })}
+              />
+            </div>
           </div>
         </div>
 

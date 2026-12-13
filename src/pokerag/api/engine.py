@@ -26,7 +26,7 @@ from pokerag.llm.trace_recorder import TraceRecorder
 from pokerag.retrieval.config import RetrievalConfig
 from pokerag.retrieval.types import Hit
 
-DEMO_VARIANTS = ("B0", "B1", "B2", "B3", "B4")
+DEMO_VARIANTS = ("B0", "B1", "B2", "B3", "B4", "B6")
 
 
 class RetrieverLike(Protocol):
@@ -51,6 +51,7 @@ class VariantEngine:
         base: QwenGenerator,
         retriever_for: Callable[[str], RetrieverLike],
         reranker,
+        tool_registry=None,
         seed: int | None = None,
         load_in_4bit: bool = False,
         reranker_device: str | None = None,
@@ -62,6 +63,7 @@ class VariantEngine:
         self._base = base
         self._retriever_for = retriever_for
         self._reranker = reranker
+        self._tool_registry = tool_registry
         self._seed = seed if seed is not None else ladder.sampling.seeds[0]
         self._load_in_4bit = load_in_4bit
         self._reranker_device = reranker_device
@@ -82,7 +84,10 @@ class VariantEngine:
     def _generator(self, name: str):
         if name not in self._generators:
             self._generators[name] = self._factory.wrap(
-                self._base, self._config(name), self._factory.prompt_set(name)
+                self._base,
+                self._config(name),
+                self._factory.prompt_set(name),
+                tool_registry=self._tool_registry,
             )
         return self._generators[name]
 
@@ -118,6 +123,9 @@ class VariantEngine:
             question, self._config(name), filters=filters
         )
         return list(result.hits)
+
+    def effective_config(self, name: str):
+        return self._config(name)
 
     def start_trace(self, name: str, query_id: str | None = None) -> TraceRecorder:
         config = self._config(name)
