@@ -137,6 +137,7 @@ def create_app(
     reranker: Reranker | None = None,
     planner: bool = False,
     variant_name: str | None = None,
+    variant_engine=None,
 ) -> FastAPI:
     cfg = load_retrieval_config(Path(config_path))
     pool: RetrieverPool | MappingPool
@@ -158,6 +159,7 @@ def create_app(
     app.state.reranker = reranker
     app.state.planner = planner
     app.state.variant = variant_name or "stub"
+    app.state.variant_engine = variant_engine
     app.state.doc_meta = meta
 
     def document_meta() -> Mapping[str, DocMeta]:
@@ -174,7 +176,7 @@ def create_app(
             index_version=retriever.index_version,
             strategy=retriever.strategy,
             collection=retriever.collection,
-            generator=gen.name,
+            generator="qwen-b0-b4" if app.state.variant_engine is not None else gen.name,
             variant=app.state.variant,
             modes=list(MODES),
         )
@@ -203,6 +205,30 @@ def create_app(
 
     @app.post("/api/chat", response_model=ChatResponse)
     def chat(request: ChatRequest) -> ChatResponse:
+        engine = app.state.variant_engine
+        if engine is not None:
+            answer, hits = engine.answer(request.settings.variant, request.message)
+            citations = (
+                []
+                if answer.abstained
+                else _citations(
+                    hits,
+                    answer.cited_chunk_ids,
+                    document_meta(),
+                    fallback=not answer.abstained,
+                )
+            )
+            message = ChatMessage(
+                id=uuid.uuid4().hex,
+                text=answer.text,
+                createdAt=int(time.time() * 1000),
+                citations=citations,
+                settings=request.settings,
+                pending=False,
+                variant=request.settings.variant,
+            )
+            return ChatResponse(message=message)
+
         mode = mode_for(request.settings)
         retriever = pool.get(request.settings.strategy)
         hits: list[Hit] = []

@@ -18,6 +18,7 @@ MODES = ("dense", "bm25", "hybrid", "off")
 class SettingsModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    variant: Literal["B0", "B1", "B2", "B3", "B4"] = "B4"
     dense: bool = True
     bm25: bool = True
     strategy: Literal["fixed", "heading", "hierarchical"] = "heading"
@@ -45,6 +46,9 @@ class ChatMessage(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     settings: SettingsModel
     pending: bool = False
+    variant: str | None = None
+    sufficiency: float | None = None
+    retried: bool | None = None
 
 
 class ChatRequest(BaseModel):

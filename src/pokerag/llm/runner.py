@@ -28,6 +28,7 @@ from pokerag.llm.config import Ladder, load_ladder
 from pokerag.llm.planner import plan_subqueries
 from pokerag.llm.prompts import PromptSet, load_prompt_set
 from pokerag.llm.qwen import QwenGenerator
+from pokerag.llm.sufficiency import TitleMatcher, evidence_sufficiency
 from pokerag.llm.verify import QwenVerifier, VerifyingGenerator
 from pokerag.retrieval.config import load_retrieval_config
 from pokerag.retrieval.pipeline import Retriever
@@ -133,6 +134,8 @@ def run_variant(
     uses_retrieval = effective_mode != "off"
     use_planner = variant.planner if planner is None else planner
     use_verifier = variant.verifier if verifier is None else verifier
+    use_sufficiency = variant.sufficiency
+    sufficiency_cfg = ladder.sufficiency if use_sufficiency else None
     use_rerank = (variant.reranker if rerank is None else rerank) and uses_retrieval
     if use_rerank and ladder.reranker is None:
         raise ValueError("config memakai reranker tetapi blok reranker tidak ada")
@@ -156,7 +159,16 @@ def run_variant(
     # per-query latency still includes both parts.
     hits_by_query: dict[str, list[Hit]] = {query.query_id: [] for query in ordered}
     retrieval_ms: dict[str, float] = {query.query_id: 0.0 for query in ordered}
+    sufficiency_scores: dict[str, float] = {}
+    sufficiency_titles: dict[str, tuple[str, ...]] = {}
+    retried_queries: set[str] = set()
     index_version = "off"
+
+    matcher = (
+        TitleMatcher.from_snapshot(cfg.index_config().snapshot_dir)
+        if use_sufficiency
+        else None
+    )
 
     if uses_retrieval and retriever is not None:
         index_version = retriever.index_version
@@ -178,11 +190,44 @@ def run_variant(
                         if hit.chunk_id not in seen:
                             seen.add(hit.chunk_id)
                             candidates.append(hit)
-                hits_by_query[query.query_id] = (
+                hits = (
                     reranker.rerank(query.text, candidates, variant.retrieval.top_k)
                     if use_rerank and reranker is not None
                     else candidates[: variant.retrieval.top_k]
                 )
+                if use_sufficiency and sufficiency_cfg is not None:
+                    score, titles = evidence_sufficiency(
+                        hits, matcher, question=query.text
+                    )
+                    if (
+                        score < sufficiency_cfg.threshold
+                        and use_rerank
+                        and reranker is not None
+                    ):
+                        seen_ids = {hit.chunk_id for hit in candidates}
+                        wider: list[Hit] = []
+                        for subquery in subqueries:
+                            for hit in retriever.search(
+                                subquery,
+                                mode=effective_mode,
+                                top_k=int(candidate_k * sufficiency_cfg.retry_factor),
+                            ):
+                                if hit.chunk_id not in seen_ids:
+                                    seen_ids.add(hit.chunk_id)
+                                    wider.append(hit)
+                        if wider:
+                            hits = reranker.rerank(
+                                query.text,
+                                candidates + wider,
+                                variant.retrieval.top_k,
+                            )
+                            score, titles = evidence_sufficiency(
+                                hits, matcher, question=query.text
+                            )
+                            retried_queries.add(query.query_id)
+                    sufficiency_scores[query.query_id] = score
+                    sufficiency_titles[query.query_id] = titles
+                hits_by_query[query.query_id] = hits
                 retrieval_ms[query.query_id] = (time.perf_counter() - started) * 1000
         finally:
             if owns_retriever:
@@ -248,6 +293,9 @@ def run_variant(
                 "citations": _citation_payload(answer, hits),
                 "verified": answer.verified,
                 "repairs": answer.repairs,
+                "sufficiency": sufficiency_scores.get(query.query_id),
+                "sufficiency_titles": list(sufficiency_titles.get(query.query_id, ())),
+                "retried": query.query_id in retried_queries,
             }
         )
         records.append(
@@ -297,6 +345,13 @@ def run_variant(
             "verifier_max_repairs": (
                 ladder.verifier.max_repairs if ladder.verifier else 0
             ),
+            "sufficiency_threshold": (
+                sufficiency_cfg.threshold if sufficiency_cfg else None
+            ),
+            "sufficiency_retry_factor": (
+                sufficiency_cfg.retry_factor if sufficiency_cfg else None
+            ),
+            "sufficiency_retried": len(retried_queries),
             "adapter": variant.adapter.path,
             "adapter_path": adapter_path,
             "adapter_sha256": (

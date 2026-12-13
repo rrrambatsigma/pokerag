@@ -31,6 +31,11 @@ reranker:
   device: cuda
   candidates: 20
 
+# Skor kecukupan evidence B4-B6: ambang reranker dan satu retry retrieval.
+sufficiency:
+  threshold: 0.6
+  retry_factor: 2
+
 # Verifier B4-B6: cek klaim terhadap evidence, lalu satu kali perbaikan.
 verifier:
   system_prompt: configs/prompts/verify_system.txt
@@ -63,16 +68,16 @@ configs:
     user_prompt: configs/prompts/grounded_user.txt
     retrieval:
       mode: dense
-      strategy: fixed
+      strategy: heading
       top_k: 5
-    notes: "RAG sederhana: dense retrieval, potongan tetap, top-k."
+    notes: "RAG sederhana: dense retrieval, potongan heading, top-k."
 
   B3:
     system_prompt: configs/prompts/grounded_system.txt
     user_prompt: configs/prompts/grounded_user.txt
     retrieval:
       mode: hybrid
-      strategy: fixed
+      strategy: heading
       top_k: 5
     reranker: true
     notes: "BM25 + fusion + reranker + filter metadata, chunking sama dengan B2."
@@ -82,7 +87,7 @@ configs:
     user_prompt: configs/prompts/grounded_user.txt
     retrieval:
       mode: hybrid
-      strategy: fixed
+      strategy: heading
       top_k: 5
     reranker: true
     planner: true
@@ -95,7 +100,7 @@ configs:
     user_prompt: configs/prompts/grounded_user.txt
     retrieval:
       mode: hybrid
-      strategy: fixed
+      strategy: heading
       top_k: 5
     reranker: true
     planner: true
@@ -112,7 +117,7 @@ configs:
     user_prompt: configs/prompts/grounded_user.txt
     retrieval:
       mode: hybrid
-      strategy: fixed
+      strategy: heading
       top_k: 5
     reranker: true
     planner: true
