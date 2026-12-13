@@ -224,23 +224,11 @@ def create_app(
     app.state.retrieval_retry = retrieval_retry
     app.state.doc_meta = meta
     app.state.title_matcher = None
-    app.state.title_matcher = None
 
     def document_meta() -> Mapping[str, DocMeta]:
         if app.state.doc_meta is None:
             app.state.doc_meta = load_doc_meta(cfg.index_config())
         return app.state.doc_meta
-
-    def title_matcher() -> TitleMatcher:
-        if app.state.title_matcher is None:
-            app.state.title_matcher = TitleMatcher.from_snapshot(
-                cfg.index_config().snapshot_dir
-            )
-        return app.state.title_matcher
-
-    def allows_filter(variant: str | None) -> bool:
-        """Metadata filters apply to B3-B6 only, per the ladder."""
-        return bool(filter_enabled) and str(variant) not in FILTER_BLOCKED_VARIANTS
 
     def title_matcher() -> TitleMatcher:
         if app.state.title_matcher is None:

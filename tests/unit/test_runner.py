@@ -612,3 +612,21 @@ def test_runner_uses_canonical_sufficiency(monkeypatch, tmp_path: Path) -> None:
     )
 
     assert seen == ["What type is Cloyster?"]
+
+
+def test_b2_does_not_forward_metadata_filters(tmp_path: Path) -> None:
+    retriever = FakeRetriever()
+
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B2",
+        queries_path=filtered_query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=retriever,
+    )
+
+    assert retriever.filters[-1] is None
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["extra"]["filters"] is None

@@ -41,6 +41,7 @@ from pokerag.tools.catalog import load_document_catalog
 from pokerag.tools.registry import build_registry
 
 DEFAULT_RETRIEVAL = "configs/retrieval.v2.yaml"
+FILTER_VARIANTS = {"B3", "B4", "B5", "B6"}
 
 
 class RetrieverLike(Protocol):
@@ -146,6 +147,7 @@ def run_variant(
     use_sufficiency = variant.sufficiency if sufficiency is None else sufficiency
     use_retry = use_sufficiency if retry is None else retry
     sufficiency_cfg = ladder.sufficiency if use_sufficiency else None
+    apply_filters = variant_name in FILTER_VARIANTS
     use_rerank = (variant.reranker if rerank is None else rerank) and uses_retrieval
     if use_rerank and ladder.reranker is None:
         raise ValueError("config memakai reranker tetapi blok reranker tidak ada")
@@ -195,7 +197,9 @@ def run_variant(
                     plan_subqueries(query.text) if use_planner else [query.text]
                 )
                 search_kwargs = (
-                    {"filters": query.filters} if query.filters is not None else {}
+                    {"filters": query.filters}
+                    if apply_filters and query.filters is not None
+                    else {}
                 )
                 candidates: list[Hit] = []
                 seen: set[str] = set()
@@ -414,7 +418,7 @@ def run_variant(
             "filters": {
                 query.query_id: query.filters.as_dict()
                 for query in ordered
-                if query.filters is not None
+                if apply_filters and query.filters is not None
             }
             or None,
             "tools": list(variant.tools),
