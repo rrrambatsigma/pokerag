@@ -25,7 +25,13 @@ DEMO_VARIANTS = ("B0", "B1", "B2", "B3", "B4")
 
 
 class RetrieverLike(Protocol):
-    def search(self, query: str, mode: str = "hybrid", top_k: int = 5) -> list[Hit]: ...
+    def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int = 5,
+        filters=None,
+    ) -> list[Hit]: ...
 
 
 @dataclass
@@ -129,7 +135,7 @@ class VariantEngine:
     def set_snapshot(self, snapshot_dir: Path) -> None:
         self._matcher = TitleMatcher.from_snapshot(snapshot_dir)
 
-    def retrieve(self, name: str, question: str) -> list[Hit]:
+    def retrieve(self, name: str, question: str, filters=None) -> list[Hit]:
         variant = self._variant(name)
         mode = variant.retrieval.mode
         if mode == "off":
@@ -139,10 +145,13 @@ class VariantEngine:
         candidate_k = (
             self._ladder.reranker.candidates if variant.reranker and self._ladder.reranker else variant.retrieval.top_k
         )
+        search_kwargs = {"filters": filters} if filters is not None else {}
         candidates: list[Hit] = []
         seen: set[str] = set()
         for subquery in subqueries:
-            for hit in retriever.search(subquery, mode=mode, top_k=candidate_k):
+            for hit in retriever.search(
+                subquery, mode=mode, top_k=candidate_k, **search_kwargs
+            ):
                 if hit.chunk_id not in seen:
                     seen.add(hit.chunk_id)
                     candidates.append(hit)
@@ -166,6 +175,7 @@ class VariantEngine:
                         subquery,
                         mode=mode,
                         top_k=int(candidate_k * self._ladder.sufficiency.retry_factor),
+                        **search_kwargs,
                     ):
                         if hit.chunk_id not in seen_ids:
                             seen_ids.add(hit.chunk_id)
@@ -176,8 +186,10 @@ class VariantEngine:
                     )
         return hits
 
-    def answer(self, name: str, question: str) -> tuple[Answer, list[Hit]]:
-        hits = self.retrieve(name, question)
+    def answer(
+        self, name: str, question: str, filters=None
+    ) -> tuple[Answer, list[Hit]]:
+        hits = self.retrieve(name, question, filters)
         variant = self._variant(name)
         if (
             variant.sufficiency

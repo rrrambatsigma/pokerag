@@ -291,7 +291,12 @@ def create_app(
     def chat(request: ChatRequest) -> ChatResponse:
         engine = app.state.variant_engine
         if engine is not None:
-            answer, hits = engine.answer(request.settings.variant, request.message)
+            engine_filters = (
+                _filter_from_model(request.settings.filter) if filter_enabled else None
+            )
+            answer, hits = engine.answer(
+                request.settings.variant, request.message, engine_filters
+            )
             citations = (
                 []
                 if answer.abstained

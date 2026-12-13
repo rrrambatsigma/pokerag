@@ -183,9 +183,11 @@ def test_chat_falls_back_to_top_source_when_model_omits_citations() -> None:
 class FakeEngine:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
+        self.filters: list[object] = []
 
-    def answer(self, variant: str, question: str):
+    def answer(self, variant: str, question: str, filters=None):
         self.calls.append((variant, question))
+        self.filters.append(filters)
         return (
             Answer(
                 text=f"answer from {variant}",
@@ -211,12 +213,20 @@ def test_chat_passes_the_selected_variant_to_the_engine() -> None:
             "/api/chat",
             json={
                 "message": "What type is Cloyster?",
-                "settings": {"variant": "B2", "dense": True, "bm25": True, "strategy": "fixed", "topK": 5},
+                "settings": {
+                    "variant": "B2",
+                    "dense": True,
+                    "bm25": True,
+                    "strategy": "fixed",
+                    "topK": 5,
+                    "filter": {"types": ["water"]},
+                },
             },
         )
 
     assert response.status_code == 200
     assert engine.calls == [("B2", "What type is Cloyster?")]
+    assert engine.filters[0].types == ("water",)
     assert response.json()["message"]["variant"] == "B2"
     assert response.json()["message"]["text"] == "answer from B2"
 
