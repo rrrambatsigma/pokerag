@@ -169,6 +169,28 @@ input {
   background: var(--paper2);
 }
 
+.pill.variant {
+  background: var(--green);
+}
+
+.filter-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 5px 12px 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--ink2);
+}
+
+.filter-strip b {
+  color: var(--ink);
+  text-transform: uppercase;
+}
+
 .layout {
   flex: 1;
   min-height: 0;
@@ -506,6 +528,74 @@ input {
   margin-top: 7px;
 }
 
+.tool-trace {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 2px dashed var(--ink2);
+  font-family: var(--mono);
+}
+
+.tool-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tool-badge {
+  padding: 2px 5px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.tool-badge.good {
+  background: var(--green);
+}
+
+.tool-badge.warn {
+  background: var(--gold);
+}
+
+.tool-badge.bad {
+  color: #fff;
+  background: var(--red);
+}
+
+.tool-badge.plain {
+  background: var(--paper2);
+}
+
+.tool-detail {
+  margin-top: 5px;
+  font-size: 9px;
+}
+
+.tool-detail summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.tool-detail pre {
+  max-height: 180px;
+  overflow: auto;
+  padding: 6px;
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  font-size: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tool-detail p {
+  margin: 5px 0 0;
+  color: var(--ink2);
+}
+
 .cite {
   padding: 1px 4px;
   font-family: var(--mono);
@@ -838,6 +928,16 @@ input {
 
 .card.dark h3 {
   background: var(--ink);
+}
+
+.card.orange h3 {
+  background: var(--orange);
+}
+
+.filter-types {
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .card .body {

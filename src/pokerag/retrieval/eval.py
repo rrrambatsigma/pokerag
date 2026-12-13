@@ -9,11 +9,14 @@ second, stricter check: the chunk must also contain the cited passage.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from pokerag.core.jsonl import atomic_write_text, read_jsonl, write_json
+from pokerag.retrieval.document_meta import DocMeta
+from pokerag.retrieval.filters import MetadataFilter
 from pokerag.retrieval.types import Hit
 
 METRICS = ("recall", "mrr", "ndcg", "span_hit", "span_mrr")
@@ -25,6 +28,7 @@ class Qrel:
     query: str
     doc_id: str
     evidence: str = ""
+    filters: MetadataFilter | None = None
 
 
 def load_qrels(path: Path) -> list[Qrel]:
@@ -33,14 +37,20 @@ def load_qrels(path: Path) -> list[Qrel]:
     seen: set[str] = set()
     for row in read_jsonl(path):
         try:
+            raw_filter = row.get("filter", row.get("filters"))
             qrel = Qrel(
                 query_id=str(row["query_id"]),
                 query=str(row["query"]),
                 doc_id=str(row["doc_id"]),
                 evidence=str(row.get("evidence") or ""),
+                filters=(
+                    MetadataFilter.from_dict(raw_filter) if raw_filter else None
+                ),
             )
         except KeyError as exc:
             raise ValueError(f"qrel di {path} kehilangan kolom {exc}") from exc
+        except ValueError as exc:
+            raise ValueError(f"filter tidak valid di qrel {row.get('query_id')}: {exc}") from exc
         if not qrel.query.strip():
             raise ValueError(f"query kosong di qrel {qrel.query_id}")
         if qrel.query_id in seen:
@@ -91,11 +101,19 @@ def evaluate(
     modes: Sequence[str],
     ks: Sequence[int],
     top_k: int | None = None,
+    *,
+    apply_filters: bool = True,
+    doc_meta: Mapping[str, DocMeta] | None = None,
+    rerank: Callable[[str, Sequence[Hit], int], Sequence[Hit]] | None = None,
+    rerank_candidates: int = 20,
 ) -> dict:
     """Run every query in every mode and aggregate the metrics.
 
-    ``retriever`` only needs a ``search(query, mode=..., top_k=...)`` method,
-    which keeps this testable with a stub.
+    ``retriever`` only needs a ``search(query, mode=..., top_k=..., filters=...)``
+    method, which keeps this testable with a stub. ``apply_filters=False`` runs
+    the same filtered qrels without passing the filter, which is the B3 A/B.
+    ``rerank`` is an optional callable ``(query, hits, top_k) -> hits`` applied
+    after retrieval and before scoring, matching B3's retrieval pass.
     """
     cuts = sorted({int(k) for k in ks})
     if not cuts or cuts[0] < 1:
@@ -105,25 +123,61 @@ def evaluate(
     for mode in modes:
         per_query: list[dict] = []
         for qrel in qrels:
-            hits = retriever.search(qrel.query, mode=mode, top_k=depth)
-            scores = score_hits(hits, qrel, cuts)
-            per_query.append(
-                {
-                    "query_id": qrel.query_id,
-                    "query": qrel.query,
-                    "doc_id": qrel.doc_id,
-                    "evidence": qrel.evidence,
-                    "scores": scores,
-                    "top_doc_ids": [hit.doc_id for hit in hits],
-                    "top_chunk_ids": [hit.chunk_id for hit in hits],
-                }
+            filters = qrel.filters if apply_filters else None
+            search_kwargs = {"filters": filters} if filters is not None else {}
+            candidate_k = max(depth, rerank_candidates) if rerank is not None else depth
+            hits = retriever.search(
+                qrel.query, mode=mode, top_k=candidate_k, **search_kwargs
             )
+            if rerank is not None:
+                hits = list(rerank(qrel.query, hits, depth))
+            scores = score_hits(hits, qrel, cuts)
+            row = {
+                "query_id": qrel.query_id,
+                "query": qrel.query,
+                "doc_id": qrel.doc_id,
+                "evidence": qrel.evidence,
+                "scores": scores,
+                "top_doc_ids": [hit.doc_id for hit in hits],
+                "top_chunk_ids": [hit.chunk_id for hit in hits],
+            }
+            if filters is not None:
+                row["filter"] = filters.as_dict()
+                row["empty"] = not hits
+                if doc_meta is not None:
+                    compliant = sum(
+                        1
+                        for hit in hits
+                        if filters.matches(
+                            hit.doc_id,
+                            doc_meta.get(hit.doc_id),
+                            hit.heading_path,
+                        )
+                    )
+                    row["filter_compliance"] = (
+                        compliant / len(hits) if hits else 0.0
+                    )
+            per_query.append(row)
         summary = {
             key: sum(row["scores"][key] for row in per_query) / len(per_query)
             for key in per_query[0]["scores"]
         }
+        filtered = [row for row in per_query if "filter" in row]
+        if filtered:
+            summary["empty_rate"] = sum(1 for row in filtered if row["empty"]) / len(
+                filtered
+            )
+            if any("filter_compliance" in row for row in filtered):
+                summary["filter_compliance"] = sum(
+                    row.get("filter_compliance", 0.0) for row in filtered
+                ) / len(filtered)
         results[mode] = {"summary": summary, "per_query": per_query}
-    return {"queries": len(qrels), "ks": cuts, "modes": dict(results)}
+    return {
+        "queries": len(qrels),
+        "ks": cuts,
+        "apply_filters": apply_filters,
+        "modes": dict(results),
+    }
 
 
 def _metric_columns(ks: Sequence[int]) -> list[str]:
@@ -134,9 +188,14 @@ def render_markdown(result: dict, meta: dict | None = None) -> str:
     """A committed report: one row per mode, no per-query noise."""
     meta = meta or {}
     ks = result.get("ks", [])
-    columns = _metric_columns(ks)
+    extra_columns = [
+        key
+        for key in ("filter_compliance", "empty_rate")
+        if any(key in payload["summary"] for payload in result.get("modes", {}).values())
+    ]
+    columns = _metric_columns(ks) + extra_columns
     lines = [
-        "# B1 — Retrieval baseline",
+        f"# {meta.get('title') or 'B1 — Retrieval baseline'}",
         "",
         f"- queries: {result.get('queries', 0)}",
         f"- qrels: `{meta.get('qrels', '')}`",
@@ -152,7 +211,7 @@ def render_markdown(result: dict, meta: dict | None = None) -> str:
     ]
     for mode, payload in result.get("modes", {}).items():
         summary = payload["summary"]
-        cells = [f"{summary[column]:.3f}" for column in columns]
+        cells = [f"{summary.get(column, 0.0):.3f}" for column in columns]
         lines.append(f"| `{mode}` | " + " | ".join(cells) + " |")
     lines.append("")
     return "\n".join(lines)

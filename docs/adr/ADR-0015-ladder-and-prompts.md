@@ -3,6 +3,10 @@
 **Status:** diterima
 **Tanggal:** 2026-11-22
 
+> **Catatan 2026-11-29:** poin 6 (B5 nonaktif) digantikan ADR-0020; poin 7
+> (B6 hanya menyimpan nama tool) digantikan ADR-0023. Keputusan ladder dan prompt
+> lainnya tetap berlaku.
+
 ## Konteks
 
 Brief meminta tujuh konfigurasi di atas satu base generator, dengan B6

@@ -15,6 +15,18 @@ STRATEGIES = ("fixed", "heading", "hierarchical")
 MODES = ("dense", "bm25", "hybrid", "off")
 
 
+class FilterModel(BaseModel):
+    """Optional B3 metadata filter carried by the UI/chat contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    types: list[str] = Field(default_factory=list)
+    typeMode: Literal["any", "all"] = "any"
+    generation: int | None = Field(default=None, ge=1, le=3)
+    docIds: list[str] = Field(default_factory=list)
+    heading: str | None = None
+
+
 class SettingsModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -23,6 +35,7 @@ class SettingsModel(BaseModel):
     bm25: bool = True
     strategy: Literal["fixed", "heading", "hierarchical"] = "heading"
     topK: int = Field(default=5, ge=1, le=50)
+    filter: FilterModel | None = None
 
 
 class Citation(BaseModel):
@@ -44,6 +57,11 @@ class ChatMessage(BaseModel):
     text: str
     createdAt: int
     citations: list[Citation] = Field(default_factory=list)
+    toolCalls: list[dict] = Field(default_factory=list)
+    authorization: dict | None = None
+    temporal: dict | None = None
+    verification: dict | None = None
+    retrieval: dict | None = None
     settings: SettingsModel
     pending: bool = False
     variant: str | None = None
@@ -65,6 +83,7 @@ class SearchResponse(BaseModel):
     mode: str
     strategy: str
     citations: list[Citation] = Field(default_factory=list)
+    filters: dict | None = None
 
 
 class HealthResponse(BaseModel):
@@ -76,6 +95,11 @@ class HealthResponse(BaseModel):
     generator: str
     variant: str
     modes: list[str]
+    tools: list[str] = Field(default_factory=list)
+    temporal: bool = False
+    filter: bool = True
+    sufficiency: bool = False
+    retry: bool = False
 
 
 def mode_for(settings: SettingsModel) -> str:

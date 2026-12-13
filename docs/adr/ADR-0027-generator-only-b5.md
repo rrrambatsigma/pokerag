@@ -1,4 +1,4 @@
-# ADR-0024 — B5 adapter aktif hanya untuk generator dan repair
+# ADR-0027 — B5 adapter aktif hanya untuk generator dan repair
 
 **Status:** diterima
 **Tanggal:** 2026-12-12

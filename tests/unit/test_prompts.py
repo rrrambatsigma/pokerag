@@ -78,6 +78,13 @@ def test_render_user_fills_question_and_evidence() -> None:
     assert "{evidence}" not in rendered
 
 
+def test_b1_abstain_rule_uses_the_json_schema() -> None:
+    prompt = load_prompt(PROMPTS / "b1_system.txt")
+
+    assert '"abstain": true' in prompt.text
+    assert "answer exactly: Not enough evidence" not in prompt.text
+
+
 def test_plain_prompt_has_no_evidence_placeholder() -> None:
     prompt_set = load_prompt_set(
         PROMPTS / "b0_system.txt", PROMPTS / "plain_user.txt"

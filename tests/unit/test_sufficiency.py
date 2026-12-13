@@ -1,54 +1,94 @@
-"""Evidence sufficiency: title matching and reranker confidence."""
+﻿"""B4 evidence sufficiency and adaptive retrieval, offline."""
 
 from __future__ import annotations
 
-from pokerag.llm.sufficiency import TitleMatcher, evidence_sufficiency, normalise
+from pokerag.retrieval.adaptive import retrieve_adaptive
+from pokerag.retrieval.sufficiency import assess, content_terms
 from pokerag.retrieval.types import Hit
 
 
-def hit(score: float, text: str = "Cloyster is Water/Ice.") -> Hit:
+def hit(chunk_id: str, text: str, rank: int = 1) -> Hit:
     return Hit(
-        chunk_id="c1",
-        score=score,
-        rank=1,
-        source="rerank",
-        doc_id="bulba:0000091",
+        chunk_id=chunk_id,
+        score=1.0,
+        rank=rank,
+        source="hybrid",
+        doc_id="d1",
         text=text,
-        heading_path=[],
+        heading_path=["Biology"],
         char_start=0,
         char_end=len(text),
         url="",
     )
 
 
-MATCHER = TitleMatcher(("cloyster", "mew", "mewtwo", "water 1"))
+def test_content_terms_drop_question_words() -> None:
+    assert content_terms("What type is Charizard?") == ("type", "charizard")
+    assert content_terms("Are Treecko and Mudkip both in the Monster egg group?") == (
+        "treecko",
+        "mudkip",
+        "monster",
+        "egg",
+        "group",
+    )
 
 
-def test_normalise_strips_accents_and_punctuation():
-    assert normalise("Pokémon Mewtwo!") == "pokemon mewtwo"
+def test_assess_sufficient_and_missing_terms() -> None:
+    good = assess("What type is Charizard?", [hit("c1", "Charizard is a dual-type Fire/Flying.")])
+    bad = assess("What type is Charizard?", [hit("c1", "Bulbasaur is Grass.")])
+
+    assert good.sufficient is True
+    assert good.score == 1.0
+    assert bad.sufficient is False
+    assert "charizard" in bad.missing_terms
 
 
-def test_title_match_uses_whole_words_and_longest_first():
-    assert MATCHER.matches("What type is Mewtwo?") == ("mewtwo",)
-    assert MATCHER.matches("What is the catch rate of Cloyster?") == ("cloyster",)
-    assert MATCHER.matches("Are Slowbro and Golduck in Water 1?") == ("water 1",)
+def test_empty_hits_are_insufficient() -> None:
+    result = assess("What type is Charizard?", [])
+    assert result.sufficient is False
+    assert result.score == 0.0
 
 
-def test_score_is_halved_without_a_title_match():
-    with_title, titles = evidence_sufficiency([hit(0.8)], MATCHER, question="What type is Cloyster?")
-    without, none = evidence_sufficiency([hit(0.8)], MATCHER, question="What type is Togekiss?")
-    assert with_title == 0.8
-    assert titles == ("cloyster",)
-    assert without == 0.4
-    assert none == ()
+def test_adaptive_retries_once_with_a_wider_pool() -> None:
+    calls: list[int] = []
+
+    def search(query: str, top_k: int, **kwargs):
+        calls.append(top_k)
+        if len(calls) == 1:
+            return [hit("c1", "Bulbasaur is Grass.")]
+        return [hit("c2", "Charizard is a dual-type Fire/Flying.")]
+
+    result = retrieve_adaptive(
+        question="What type is Charizard?",
+        subqueries=["What type is Charizard?"],
+        search=search,
+        rerank=None,
+        top_k=1,
+        candidate_k=1,
+        threshold=0.6,
+        max_retries=1,
+    )
+
+    assert result.retry_triggered is True
+    assert result.attempts == 1
+    assert result.sufficiency.sufficient is True
+    assert result.hits[0].chunk_id == "c2"
+    assert len(calls) == 2
+    assert calls[1] > calls[0]
 
 
-def test_no_evidence_scores_zero():
-    score, titles = evidence_sufficiency([], MATCHER, question="What type is Cloyster?")
-    assert score == 0.0
-    assert titles == ()
+def test_adaptive_can_disable_retry() -> None:
+    result = retrieve_adaptive(
+        question="What type is Charizard?",
+        subqueries=["What type is Charizard?"],
+        search=lambda query, top_k, **kwargs: [hit("c1", "Bulbasaur is Grass.")],
+        rerank=None,
+        top_k=1,
+        candidate_k=1,
+        max_retries=0,
+    )
 
+    assert result.retry_triggered is False
+    assert result.sufficiency.sufficient is False
+    assert "term belum tercakup" in result.sufficiency.reason
 
-def test_score_is_clipped_to_one():
-    score, _ = evidence_sufficiency([hit(1.4)], MATCHER, question="What type is Cloyster?")
-    assert score == 1.0

@@ -1,4 +1,4 @@
-# ADR-0022 — B4: skor kecukupan evidence dan satu retry retrieval
+# ADR-0025 — B4: skor kecukupan evidence dan satu retry retrieval
 
 **Status:** diterima
 **Tanggal:** 2026-11-23

@@ -17,6 +17,39 @@ ROOT = Path(__file__).resolve().parents[2]
 LADDER = ROOT / "configs" / "ladder.yaml"
 
 
+class LowScoreReranker:
+    name = "fake-rerank"
+
+    def rerank(self, query, hits, top_k):
+        return [
+            replace(item, score=0.1, rank=index + 1, source="rerank")
+            for index, item in enumerate(list(hits)[:top_k])
+        ]
+
+
+def test_b4_abstains_before_generation_when_evidence_is_insufficient(
+    tmp_path: Path,
+) -> None:
+    generator = FakeGenerator()
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B4",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=generator,
+        retriever=FakeRetriever(),
+        reranker=LowScoreReranker(),
+    )
+
+    prediction = json.loads(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert prediction["abstained"] is True
+    assert prediction["retrieval"]["retry_triggered"] is True
+    assert generator.calls == []
+
+
 def query_file(tmp_path: Path) -> Path:
     path = tmp_path / "queries.csv"
     path.write_text(
@@ -48,10 +81,18 @@ class FakeRetriever:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, int]] = []
+        self.filters: list[object] = []
         self.closed = False
 
-    def search(self, query: str, mode: str = "hybrid", top_k: int = 5) -> list[Hit]:
+    def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int = 5,
+        filters=None,
+    ) -> list[Hit]:
         self.calls.append((query, mode, top_k))
+        self.filters.append(filters)
         return [hit()]
 
     def close(self) -> None:
@@ -378,3 +419,65 @@ def test_b4_does_not_retry_when_evidence_is_sufficient(tmp_path: Path) -> None:
     ]
     assert predictions[0]["retried"] is False
     assert reranker.calls == 1
+
+
+def test_b6_manifest_records_tools_and_policy(tmp_path: Path) -> None:
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B6",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=FakeRetriever(),
+        reranker=FakeReranker(),
+    )
+
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    prediction = json.loads(
+        (run_dir / "predictions.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+
+    assert manifest["extra"]["tools"] == ["document_version", "generation_check"]
+    assert manifest["extra"]["tool_policy"]["max_calls"] == 2
+    assert prediction["tool_trace"] == []
+
+
+def filtered_query_file(tmp_path: Path) -> Path:
+    path = tmp_path / "filtered.jsonl"
+    path.write_text(
+        json.dumps(
+            {
+                "query_id": "q1",
+                "text": "Which Fire-type from Generation I?",
+                "filter": {"types": ["fire"], "generation": 1},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_runner_forwards_query_filters_and_records_them(tmp_path: Path) -> None:
+    retriever = FakeRetriever()
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B3",
+        queries_path=filtered_query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=retriever,
+        reranker=FakeReranker(),
+    )
+
+    filters = retriever.filters[-1]
+    assert filters is not None
+    assert filters.types == ("fire",)
+    assert filters.generations == (1,)
+
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["extra"]["filters"] == {
+        "q1": {"types": ["fire"], "generations": [1]}
+    }

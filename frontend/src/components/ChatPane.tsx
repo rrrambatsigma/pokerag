@@ -1,6 +1,12 @@
 import { useEffect, useRef } from 'react';
-import type { Citation, Conversation, Mode, Settings } from '../types';
-import { MODE_LABEL, variantDetail } from '../lib/mode';
+import type {
+  Citation,
+  Conversation,
+  MetadataFilter,
+  Mode,
+  Settings,
+} from '../types';
+import { MODE_LABEL, strategyLabel, variantDetail } from '../lib/mode';
 import { SUGGESTIONS } from '../mock/data';
 import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
@@ -9,14 +15,24 @@ interface ChatPaneProps {
   conversation: Conversation | null;
   mode: Mode;
   settings: Settings;
+  variant?: string;
+  filter?: MetadataFilter;
   onSend: (text: string) => void;
   onOpenCitation: (citation: Citation) => void;
+}
+
+function filterLabel(filter?: MetadataFilter): string {
+  if (!filter) return '';
+  const parts: string[] = [...filter.types];
+  if (filter.generation) parts.push(`Gen ${filter.generation}`);
+  return parts.join(' · ');
 }
 
 export function ChatPane({
   conversation,
   mode,
   settings,
+  filter,
   onSend,
   onOpenCitation,
 }: ChatPaneProps) {
@@ -34,9 +50,17 @@ export function ChatPane({
       <div className="win-title">
         <span>CHAT</span>
         <span title={variantDetail(settings.variant)}>
-          {settings.variant} · {mode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[mode]}
+          {settings.variant} · {mode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[mode]} ·{' '}
+          {strategyLabel(settings.strategy)}
         </span>
       </div>
+
+      {filterLabel(filter) && (
+        <div className="filter-strip">
+          <span>FILTER</span>
+          <b>{filterLabel(filter)}</b>
+        </div>
+      )}
 
       <div className="messages" aria-live="polite">
         {messages.length === 0 ? (

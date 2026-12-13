@@ -43,10 +43,18 @@ class FakeRetriever:
     def __init__(self, hits: list[Hit]) -> None:
         self.hits = hits
         self.calls: list[tuple[str, str, int]] = []
+        self.filters: list[object] = []
         self.closed = False
 
-    def search(self, query: str, mode: str = "hybrid", top_k: int = 5) -> list[Hit]:
+    def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        top_k: int = 5,
+        filters=None,
+    ) -> list[Hit]:
         self.calls.append((query, mode, top_k))
+        self.filters.append(filters)
         return self.hits[:top_k]
 
     def close(self) -> None:
@@ -211,3 +219,98 @@ def test_chat_passes_the_selected_variant_to_the_engine() -> None:
     assert engine.calls == [("B2", "What type is Cloyster?")]
     assert response.json()["message"]["variant"] == "B2"
     assert response.json()["message"]["text"] == "answer from B2"
+
+
+class TooledGenerator:
+    name = "tooled"
+
+    def generate(self, question, evidence):
+        return Answer(
+            text="The page is at revision 1001.",
+            cited_chunk_ids=(evidence[0].chunk_id,) if evidence else (),
+            abstained=False,
+            tool_trace=(
+                {
+                    "tool": "document_version",
+                    "arguments": {"doc_id": "d1"},
+                    "authorized": True,
+                    "ok": True,
+                    "elapsed_ms": 1.0,
+                    "data": {"revid": 1001},
+                },
+            ),
+            tool_citations=("d1",),
+            authorization_summary={"calls": 1, "allowed": 1, "denied": 0},
+            temporal={"status": "match", "claims": []},
+            verification={"supported": True, "tool_consistent": True},
+        )
+
+
+def test_chat_returns_tool_trace() -> None:
+    app = create_app(
+        retrievers={"heading": FakeRetriever([hit()])},
+        doc_meta=META,
+        generator=TooledGenerator(),
+    )
+    with TestClient(app) as http:
+        response = http.post("/api/chat", json={"message": "revision?"})
+
+    message = response.json()["message"]
+    assert message["toolCalls"][0]["tool"] == "document_version"
+    assert message["toolCalls"][0]["data"]["revid"] == 1001
+    assert message["authorization"]["allowed"] == 1
+    assert message["temporal"]["status"] == "match"
+    assert message["verification"]["supported"] is True
+
+
+def test_search_passes_metadata_filter() -> None:
+    http, retriever = client()
+    with http:
+        response = http.get(
+            "/api/search",
+            params=[
+                ("q", "which Charizard"),
+                ("types", "fire"),
+                ("generation", "1"),
+            ],
+        )
+
+    assert response.status_code == 200
+    filters = retriever.filters[-1]
+    assert filters is not None
+    assert filters.types == ("fire",)
+    assert filters.generations == (1,)
+    assert response.json()["filters"] == {"types": ["fire"], "generations": [1]}
+
+
+def test_search_rejects_unknown_metadata_type() -> None:
+    with client()[0] as http:
+        response = http.get(
+            "/api/search", params={"q": "x", "types": "not-a-pokemon-type"}
+        )
+
+    assert response.status_code == 400
+
+
+def test_chat_passes_metadata_filter_from_settings() -> None:
+    http, retriever = client()
+    with http:
+        response = http.post(
+            "/api/chat",
+            json={
+                "message": "which fire type",
+                "settings": {
+                    "dense": True,
+                    "bm25": True,
+                    "strategy": "heading",
+                    "topK": 3,
+                    "filter": {"types": ["fire"], "generation": 1},
+                },
+            },
+        )
+
+    assert response.status_code == 200
+    filters = retriever.filters[-1]
+    assert filters is not None
+    assert filters.types == ("fire",)
+    assert filters.generations == (1,)

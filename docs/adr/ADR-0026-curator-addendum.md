@@ -1,4 +1,4 @@
-# ADR-0023 — Addendum kurator untuk evidence multi-hop
+# ADR-0026 — Addendum kurator untuk evidence multi-hop
 
 **Status:** diterima
 **Tanggal:** 2026-11-30

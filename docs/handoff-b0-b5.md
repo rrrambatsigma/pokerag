@@ -1,3 +1,8 @@
+> Status dataset: seluruh training adapter di dokumen ini adalah **pilot SFT v1**
+> (`data/sft/`, ADR-0020). Dataset pengganti ada di SFT v2 (`data/sft/v2/`,
+> ADR-0028) dengan split entity-disjoint dan citation binding. Hasil eksperimen
+> lama tetap disimpan sebagai catatan historis; jangan ditimpa.
+
 # Handoff: eksperimen B0–B5, A3, A4
 
 Status per 30 November 2026. Branch: `feat/b5-experiments`, dibuat dari `dev`

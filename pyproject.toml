@@ -41,6 +41,7 @@ pokerag-api = "pokerag.api.__main__:main"
 pokerag-redteam = "pokerag.redteam.cli:main"
 pokerag-generate = "pokerag.llm.cli:main"
 pokerag-sft = "pokerag.sft.cli:main"
+pokerag-tools = "pokerag.tools.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

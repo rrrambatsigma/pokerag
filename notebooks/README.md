@@ -1,3 +1,6 @@
+> Notebook di folder ini memakai dataset **pilot SFT v1** (`data/sft/`).
+> Dataset baru ada di SFT v2 (`data/sft/v2/`) dan belum dilatih ulang.
+
 # Notebooks dan persiapan eksperimen
 
 Folder ini menyimpan alat bantu untuk menjalankan eksperimen B0–B5. Tidak ada

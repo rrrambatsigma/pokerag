@@ -5,11 +5,19 @@ interface TopBarProps {
   mode: Mode;
   docs: number;
   tab: Tab;
+  variant?: string;
   onTab: (tab: Tab) => void;
   onOpenHistory: () => void;
 }
 
-export function TopBar({ mode, docs, tab, onTab, onOpenHistory }: TopBarProps) {
+export function TopBar({
+  mode,
+  docs,
+  tab,
+  variant,
+  onTab,
+  onOpenHistory,
+}: TopBarProps) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -44,6 +52,7 @@ export function TopBar({ mode, docs, tab, onTab, onOpenHistory }: TopBarProps) {
 
       <div className="spacer" />
 
+      {variant && <div className="pill variant">{variant}</div>}
       <div className={`pill ${mode}`}>{MODE_LABEL[mode]}</div>
       <div className="pill plain">{docs} POKéMON</div>
     </header>

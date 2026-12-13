@@ -1,4 +1,4 @@
-# ADR-0025 — SFT v2: split entity-disjoint dan bukti yang terikat
+# ADR-0028 — SFT v2: split entity-disjoint dan bukti yang terikat
 
 **Status:** diterima
 **Tanggal:** 2026-12-12
