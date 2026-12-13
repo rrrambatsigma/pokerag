@@ -80,6 +80,7 @@ class QwenVerifier:
                 {"role": "user", "content": user},
             ],
             max_new_tokens=256,
+            use_adapter=False,
         )
         verdict = parse_verdict(completion.text)
         return Verdict(

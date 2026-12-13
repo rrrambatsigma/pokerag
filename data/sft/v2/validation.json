@@ -1,0 +1,28 @@
+{
+  "copied_examples": [],
+  "errors": [],
+  "n_errors": 0,
+  "n_train": 249,
+  "n_val": 51,
+  "ok": true,
+  "train_entities": 82,
+  "truncated_examples": [],
+  "val_entities": [
+    "Chansey",
+    "Hoothoot",
+    "Houndoom",
+    "Jynx",
+    "Lapras",
+    "Larvitar",
+    "Ledian",
+    "Ledyba",
+    "Machoke",
+    "Mankey",
+    "Meditite",
+    "Nidoran♀",
+    "Noctowl",
+    "Pupitar",
+    "Smoochum",
+    "Surskit"
+  ]
+}

@@ -49,6 +49,9 @@ DEFAULT_CORPUS = "artifacts/corpus/pokerag-corpus-v2"
 DEFAULT_QUERIES = "../pokerag-annotator/data/queries.csv"
 DEFAULT_DEV_QRELS = "data/benchmark/qrels/dev.jsonl"
 DEFAULT_OUT = "data/sft"
+DEFAULT_V2_OUT = "data/sft/v2"
+DEFAULT_V2_REVIEW = "artifacts/sft/v2/reviewer.json"
+DEFAULT_V2_ANNOTATOR = "../pokerag-annotator/public/data/answers/sft-v2.json"
 DEFAULT_EXCLUDED = "artifacts/sft/excluded_entities.txt"
 DEFAULT_SYSTEM = "configs/prompts/grounded_system.txt"
 DEFAULT_USER = "configs/prompts/grounded_user.txt"
@@ -313,6 +316,64 @@ def cmd_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build_v2(args: argparse.Namespace) -> int:
+    from pokerag.sft import v2
+
+    out = Path(args.out)
+    result = v2.build(
+        Path(args.corpus), Path(args.queries), Path(args.dev_qrels),
+        Path(args.complex_manifest), out, seed=args.seed,
+        system_prompt=Path(args.system), user_prompt=Path(args.user),
+    )
+    reviewer_path = Path(args.reviewer)
+    reviewer_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(reviewer_path, result["reviewer"])
+    annotator_path = Path(args.annotator_reviewer)
+    annotator_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(annotator_path, result["reviewer"])
+    stale = out / "reviewer.json"
+    if stale.exists():
+        stale.unlink()
+    excluded = Path("artifacts/sft/v2/excluded_entities.txt")
+    excluded.parent.mkdir(parents=True, exist_ok=True)
+    excluded.write_text("\n".join(sorted(result["banned"])) + "\n", encoding="utf-8")
+    print(json.dumps({
+        "items": result["manifest"]["n_items"],
+        "examples": result["manifest"]["n_examples"],
+        "categories": result["manifest"]["counts_by_category"],
+        "variants": result["manifest"]["counts_by_variant"],
+        "validation": result["manifest"]["validation"],
+        "reviewer": str(reviewer_path),
+        "annotator_payload": str(annotator_path),
+    }, indent=2))
+    return 0
+
+
+def cmd_apply_review(args: argparse.Namespace) -> int:
+    from pokerag.sft import v2
+
+    manifest = v2.apply_review(
+        Path(args.dataset), Path(args.reviewer), Path(args.review), Path(args.out),
+        Path(args.corpus), Path(args.queries), Path(args.dev_qrels),
+        Path(args.complex_manifest), Path(args.system), Path(args.user),
+    )
+    print(json.dumps({"human_review_status": manifest["human_review_status"],
+                      "examples": manifest["examples_sha256"][:12],
+                      "validation": manifest["validation"]}, indent=2))
+    return 0
+
+
+def cmd_check_v2(args: argparse.Namespace) -> int:
+    from pokerag.sft import v2
+
+    result = v2.check(
+        Path(args.out), Path(args.corpus), Path(args.queries), Path(args.dev_qrels),
+        Path(args.complex_manifest), Path(args.system), Path(args.user),
+    )
+    print(json.dumps(result, indent=2)[:8000])
+    return 0 if result["ok"] else 1
+
+
 # ---------------------------------------------------------------------- check
 
 
@@ -397,6 +458,39 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--user", default=DEFAULT_USER)
     build.add_argument("--seed", type=int, default=7)
 
+    build_v2 = sub.add_parser("build-v2", help="build entity-disjoint SFT v2")
+    build_v2.add_argument("--corpus", default=DEFAULT_CORPUS)
+    build_v2.add_argument("--queries", default=DEFAULT_QUERIES)
+    build_v2.add_argument("--dev-qrels", default=DEFAULT_DEV_QRELS)
+    build_v2.add_argument("--complex-manifest", default="artifacts/complex/manifest.jsonl")
+    build_v2.add_argument("--out", default=DEFAULT_V2_OUT)
+    build_v2.add_argument("--reviewer", default=DEFAULT_V2_REVIEW)
+    build_v2.add_argument("--annotator-reviewer", default=DEFAULT_V2_ANNOTATOR)
+    build_v2.add_argument("--system", default=DEFAULT_SYSTEM)
+    build_v2.add_argument("--user", default=DEFAULT_USER)
+    build_v2.add_argument("--seed", type=int, default=7)
+
+    check_v2 = sub.add_parser("check-v2", help="re-run SFT v2 provenance and gates")
+    check_v2.add_argument("--out", default=DEFAULT_V2_OUT)
+    check_v2.add_argument("--corpus", default=DEFAULT_CORPUS)
+    check_v2.add_argument("--queries", default=DEFAULT_QUERIES)
+    check_v2.add_argument("--dev-qrels", default=DEFAULT_DEV_QRELS)
+    check_v2.add_argument("--complex-manifest", default="artifacts/complex/manifest.jsonl")
+    check_v2.add_argument("--system", default=DEFAULT_SYSTEM)
+    check_v2.add_argument("--user", default=DEFAULT_USER)
+
+    apply_review = sub.add_parser("apply-review", help="apply SFT reviewer export")
+    apply_review.add_argument("--dataset", default=DEFAULT_V2_OUT)
+    apply_review.add_argument("--reviewer", default=DEFAULT_V2_REVIEW)
+    apply_review.add_argument("--review", required=True)
+    apply_review.add_argument("--out", default="data/sft/v2-reviewed")
+    apply_review.add_argument("--corpus", default=DEFAULT_CORPUS)
+    apply_review.add_argument("--queries", default=DEFAULT_QUERIES)
+    apply_review.add_argument("--dev-qrels", default=DEFAULT_DEV_QRELS)
+    apply_review.add_argument("--complex-manifest", default="artifacts/complex/manifest.jsonl")
+    apply_review.add_argument("--system", default=DEFAULT_SYSTEM)
+    apply_review.add_argument("--user", default=DEFAULT_USER)
+
     check = sub.add_parser("check", help="re-run provenance and leak gates")
     check.add_argument("--items", default=f"{DEFAULT_OUT}/items.jsonl")
     check.add_argument("--corpus", default=DEFAULT_CORPUS)
@@ -411,6 +505,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "build":
         return cmd_build(args)
+    if args.command == "build-v2":
+        return cmd_build_v2(args)
+    if args.command == "check-v2":
+        return cmd_check_v2(args)
+    if args.command == "apply-review":
+        return cmd_apply_review(args)
     if args.command == "check":
         return cmd_check(args)
     if args.command == "train":
