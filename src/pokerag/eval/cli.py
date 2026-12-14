@@ -25,7 +25,12 @@ from pokerag.eval.generation import (
     evaluate_generation,
     render_markdown as render_generation_markdown,
 )
-from pokerag.eval.metrics import evaluate_gold, render_markdown
+from pokerag.eval.agreement import agreement, write_report as write_agreement
+from pokerag.eval.golden_qa import validate_golden_qa
+from pokerag.eval.metrics import METRICS, evaluate_gold, render_markdown
+from pokerag.eval.tools import load_expected, load_predictions, render_markdown as render_tools
+from pokerag.eval.tools import score_tools
+from pokerag.bench.materialize import materialize, verify_lock
 from pokerag.eval.pool import METHODS, build_pool
 from pokerag.eval.pool import write as write_pool
 from pokerag.eval.qrels import (
@@ -177,11 +182,7 @@ def cmd_score(args: argparse.Namespace) -> int:
         f"qrels={result['queries']} usable={result['usable']} "
         f"unanswerable={result['unanswerable']} strategy={strategy} ks={result['ks']}"
     )
-    columns = [
-        f"{metric}@{k}"
-        for metric in ("doc_recall", "doc_mrr", "doc_ndcg", "span_hit", "span_mrr")
-        for k in result["ks"]
-    ]
+    columns = [f"{metric}@{k}" for metric in METRICS for k in result["ks"]]
     print("mode      " + " ".join(f"{column:>13s}" for column in columns))
     for mode, payload in result["modes"].items():
         cells = " ".join(f"{payload['summary'][column]:13.3f}" for column in columns)
@@ -222,6 +223,95 @@ def cmd_generation(args: argparse.Namespace) -> int:
     return 0
 
 
+
+
+def cmd_materialize(args: argparse.Namespace) -> int:
+    result = materialize(
+        root=args.root,
+        out_dir=args.out_dir,
+        core_qrels=args.core_qrels,
+        core_queries=args.core_queries,
+        complex_qrels=args.complex_qrels,
+        complex_queries=args.complex_queries,
+        complex_curator=args.complex_curator,
+        snapshot=args.snapshot,
+    )
+    for name, dataset in result["datasets"].items():
+        print(
+            f"{name}: answerable={dataset['counts']['answerable']} "
+            f"skipped={dataset['counts']['skipped']} docs={dataset['counts']['gold_docs']} "
+            f"spans={dataset['counts']['gold_spans']} problems={len(dataset['problems'])}"
+        )
+    print(f"lock: {result['lock_path']}")
+    problems = result["lock"].get("problems") or []
+    if problems:
+        for problem in problems:
+            print(f"DISCREPANCY: {problem}")
+    return 0
+
+
+def cmd_agreement(args: argparse.Namespace) -> int:
+    core = agreement(Path(args.core), dataset="core")
+    complex_report = agreement(Path(args.complex), dataset="complex")
+    payload = {
+        "format": "pokerag-agreement-package-v1",
+        "core": core,
+        "complex": complex_report,
+    }
+    write_agreement(payload, Path(args.output))
+    if not args.no_docs:
+        from pokerag.eval.agreement import render_markdown as render_agreement
+
+        core_body = render_agreement(core).split("\n", 1)[1]
+        complex_body = render_agreement(complex_report).split("\n", 1)[1]
+        atomic_write_text(
+            Path(args.docs),
+            "# Agreement\n\n## Core\n" + core_body + "\n## Complex\n" + complex_body,
+        )
+    print(
+        f"core kappa={core['cohen_kappa_unweighted']:.4f} weighted={core['cohen_kappa_weighted_quadratic']:.4f}; "
+        f"complex kappa={complex_report['cohen_kappa_unweighted']:.4f} weighted={complex_report['cohen_kappa_weighted_quadratic']:.4f}"
+    )
+    print(f"json: {args.output}")
+    return 0
+
+
+def cmd_golden_qa(args: argparse.Namespace) -> int:
+    result = validate_golden_qa(
+        args.task,
+        qrels_path=args.qrels,
+        source_qrels_path=args.source_qrels,
+        dataset=args.dataset,
+        pool_path=args.pool,
+    )
+    write_json(Path(args.output), result)
+    print(f"ok={result['ok']} tasks={result['tasks']} problems={len(result['problems'])}")
+    for problem in result["problems"][:20]:
+        print(f"  - {problem}")
+    return 0 if result["ok"] else 1
+
+
+def cmd_tools(args: argparse.Namespace) -> int:
+    result = score_tools(
+        load_expected(Path(args.expected)),
+        load_predictions(Path(args.predictions)),
+        max_calls=args.max_calls,
+        timeout_ms=args.timeout_ms,
+    )
+    write_json(Path(args.output), result)
+    if not args.no_docs:
+        atomic_write_text(Path(args.docs), render_tools(result))
+    print(json.dumps(result["summary"], indent=2, sort_keys=True))
+    print(f"json: {args.output}")
+    return 0
+
+
+def cmd_verify_lock(args: argparse.Namespace) -> int:
+    problems = verify_lock(Path(args.lock), root=args.root)
+    print(f"lock={args.lock} problems={len(problems)}")
+    for problem in problems:
+        print(f"  - {problem}")
+    return 0 if not problems else 1
 
 
 def cmd_pool(args: argparse.Namespace) -> int:
@@ -344,8 +434,58 @@ def main(argv: list[str] | None = None) -> int:
     pool.add_argument("--annotation-rule", default="v3")
     pool.add_argument("--limit", type=int, default=None)
 
+    mat = sub.add_parser("materialize", help="materialize provisional benchmark qrels and lock")
+    mat.add_argument("--root", default=".")
+    mat.add_argument("--out-dir", default="data/benchmark/qrels")
+    mat.add_argument("--core-qrels", default="artifacts/answers/qrels-merged.jsonl")
+    mat.add_argument("--core-queries", default="../pokerag-annotator/data/queries.csv")
+    mat.add_argument("--complex-qrels", default="artifacts/complex/qrels-adjudicated.jsonl")
+    mat.add_argument("--complex-queries", default="../pokerag-annotator/data/complex-queries.csv")
+    mat.add_argument("--complex-curator", default="artifacts/complex/pool/curator-additions.json")
+    mat.add_argument("--snapshot", default="artifacts/corpus/pokerag-corpus-v2")
+
+    agr = sub.add_parser("agreement", help="inter-annotator agreement")
+    agr.add_argument("--core", default="artifacts/answers/qrels-normalized.jsonl")
+    agr.add_argument("--complex", default="artifacts/complex/qrels-adjudicated.jsonl")
+    agr.add_argument("--output", default="artifacts/reports/agreement.json")
+    agr.add_argument("--docs", default="docs/experiments/agreement.md")
+    agr.add_argument("--no-docs", action="store_true")
+
+    gqa = sub.add_parser("golden-qa", help="validate Golden QA structure")
+    gqa.add_argument("--task", required=True)
+    gqa.add_argument("--qrels", required=True)
+    gqa.add_argument("--source-qrels", default=None)
+    gqa.add_argument("--dataset", choices=("core", "complex"), required=True)
+    gqa.add_argument("--pool", default=None)
+    gqa.add_argument("--output", default=None)
+
+    tool = sub.add_parser("tools", help="score tool traces deterministically")
+    tool.add_argument("--expected", default="data/benchmark/tools/dev_tools.jsonl")
+    tool.add_argument("--predictions", required=True)
+    tool.add_argument("--output", default="artifacts/reports/tools.json")
+    tool.add_argument("--docs", default="docs/experiments/tools.md")
+    tool.add_argument("--max-calls", type=int, default=2)
+    tool.add_argument("--timeout-ms", type=float, default=2000.0)
+    tool.add_argument("--no-docs", action="store_true")
+
+    verify = sub.add_parser("verify-lock", help="verify materialized benchmark lock")
+    verify.add_argument("--lock", default="data/benchmark/qrels/test.lock.json")
+    verify.add_argument("--root", default=".")
+
     args = parser.parse_args(argv)
     _utf8_stdout()
+    if args.command == "materialize":
+        return cmd_materialize(args)
+    if args.command == "agreement":
+        return cmd_agreement(args)
+    if args.command == "golden-qa":
+        if args.output is None:
+            args.output = f"artifacts/reports/golden-qa-{args.dataset}.json"
+        return cmd_golden_qa(args)
+    if args.command == "tools":
+        return cmd_tools(args)
+    if args.command == "verify-lock":
+        return cmd_verify_lock(args)
     if args.command == "pool":
         return cmd_pool(args)
     if args.command == "build":

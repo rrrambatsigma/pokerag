@@ -77,6 +77,25 @@ def main(argv: list[str] | None = None) -> int:
         help="tulis traces.jsonl detail eksekusi (default: mati)",
     )
     parser.add_argument("--retrieval-config", default="configs/retrieval.v2.yaml")
+    parser.add_argument("--strategy", default=None, help="override strategi chunking")
+    parser.add_argument("--top-k", type=int, default=None, help="override evidence top-k")
+    parser.add_argument("--candidate-k", type=int, default=None, help="override candidate budget")
+    parser.add_argument(
+        "--tools",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="override tool availability; B6 prompt tetap dipakai",
+    )
+    parser.add_argument(
+        "--research-protocol",
+        default="not_assessed",
+        help="label protokol riset yang dicatat di effective config",
+    )
+    parser.add_argument(
+        "--no-overwrite",
+        action="store_true",
+        help="gagal jika folder run sudah ada",
+    )
     args = parser.parse_args(argv)
 
     run_dir = run_variant(
@@ -98,6 +117,12 @@ def main(argv: list[str] | None = None) -> int:
         out_root=args.out_root,
         retrieval_config=args.retrieval_config,
         trace_enabled=args.trace,
+        strategy=args.strategy,
+        top_k=args.top_k,
+        candidate_k=args.candidate_k,
+        tools=args.tools,
+        research_protocol=args.research_protocol,
+        no_overwrite=args.no_overwrite,
     )
     print(f"run: {run_dir}")
     print(f"predictions: {run_dir / 'predictions.jsonl'}")

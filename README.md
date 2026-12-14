@@ -238,6 +238,33 @@ chunk beririsan dengan rentang karakter gold, bukan sekadar dokumen yang sama.
 Qrels test tidak di-commit selama benchmark belum dirilis: `data/benchmark/qrels/test*.jsonl`
 masuk `.gitignore`.
 
+### Materialisasi benchmark dan experiment framework
+
+```bash
+uv run pokerag-eval materialize
+uv run pokerag-eval verify-lock
+uv run pokerag-eval agreement
+uv run pokerag-eval golden-qa --task artifacts/answers/core-golden-qa.json   --qrels data/benchmark/qrels/test-core.jsonl   --source-qrels artifacts/answers/qrels-merged.jsonl --dataset core
+
+uv run pokerag-experiment --root . preflight configs/experiments/a2-retrieval-dev.yaml
+uv run pokerag-experiment --root . run configs/experiments/a2-retrieval-dev.yaml --dry-run
+uv run pokerag-experiment --root . run configs/experiments/a2-retrieval-dev.yaml
+uv run pokerag-experiment evaluate artifacts/experiments/a2-retrieval-dev-v1
+uv run pokerag-experiment aggregate artifacts/experiments/a2-retrieval-dev-v1
+```
+
+`materialize` menulis `test-core.jsonl`, `test-core-pool.jsonl`,
+`test-complex.jsonl`, dan `test-complex-pool.jsonl` secara lokal, ditambah lock
+provisional `test.lock.json`. Core curator addendum diperlakukan sebagai
+evidence tambahan, bukan anotator kedua. Complex curator evidence sudah masuk
+pool buta sebelum anotasi, sehingga provenance-nya dibedakan.
+
+Execution identity disimpan di
+`artifacts/experiments/_runs/<execution_sha256>/`. Run lengkap yang identik
+dapat dipakai ulang oleh experiment lain tanpa menjalankan ulang model. Final
+execution membutuhkan lock yang sudah `locked`, `authorized`, working tree
+bersih, dan `--authorize-final <lock-sha256>`.
+
 ### Evaluasi generation
 
 Prediksi model disimpan sebagai JSONL, satu baris per query:

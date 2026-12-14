@@ -48,6 +48,10 @@ class ExportRow:
     quote: str = ""
     slice: str = ""
     level: int = 1
+    role: str = "annotator"
+    revid: int | None = None
+    query_text: str = ""
+    chunk_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,6 +157,16 @@ def read_export(path: Path, annotator: str | None = None) -> list[ExportRow]:
         else:
             answerable = level >= 1 and doc_id is not None
 
+        role = str(raw.get("role") or raw.get("evidence_role") or "").strip()
+        if not role:
+            curator = doc_id is not None and (
+                name == "curator"
+                or _truthy(raw.get("curator_addendum", False))
+            )
+            role = "addendum" if curator else "annotator"
+        if role not in ("annotator", "addendum"):
+            raise ValueError(f"{path}: {query_id} punya role tidak valid: {role}")
+
         rows.append(
             ExportRow(
                 query_id=query_id,
@@ -161,9 +175,13 @@ def read_export(path: Path, annotator: str | None = None) -> list[ExportRow]:
                 start=start,
                 end=end,
                 answerable=answerable,
-                quote=str(raw.get("quote") or ""),
+                quote=str(raw.get("quote") or raw.get("curator_quote") or ""),
                 slice=str(raw.get("slice") or ""),
                 level=level,
+                role=role,
+                revid=int(raw["revid"]) if raw.get("revid") not in (None, "") else None,
+                query_text=str(raw.get("query_text") or ""),
+                chunk_id=str(raw["chunk_id"]) if raw.get("chunk_id") not in (None, "") else None,
             )
         )
     return rows
@@ -187,7 +205,7 @@ def load_queries(path: Path) -> dict[str, QueryMeta]:
     queries: dict[str, QueryMeta] = {}
     for raw in raw_rows:
         query_id = str(raw.get("query_id") or raw.get("id") or "").strip()
-        text = str(raw.get("text") or "").strip()
+        text = str(raw.get("text") or raw.get("query") or "").strip()
         if not query_id or not text:
             raise ValueError(f"{path}: baris tanpa query_id atau text")
         if query_id in queries:
@@ -388,6 +406,97 @@ def build_gold(
         )
 
     return golds
+
+
+def build_gold_with_addendum(
+    rows: Sequence[ExportRow],
+    queries: dict[str, QueryMeta],
+    *,
+    annotator: str,
+    addendum_role: str = "addendum",
+) -> tuple[list[GoldQuery], list[dict]]:
+    """Build adjudicated gold with supplementary addendum evidence.
+
+    The adjudicated rows decide answerability and define the annotator set.
+    Rows whose role is ``addendum`` only attach positive evidence spans to an
+    already answerable query. They never become a second independent annotator
+    and never change an adjudicated answerability flag.
+    """
+    if addendum_role not in ("addendum", "annotator"):
+        raise ValueError(f"addendum_role tidak dikenal: {addendum_role}")
+    main = [row for row in rows if row.role != addendum_role]
+    addendum = [row for row in rows if row.role == addendum_role]
+    golds = build_gold({annotator: main}, queries, policy="single", annotator=annotator)
+    positions = {gold.query_id: index for index, gold in enumerate(golds)}
+    diagnostics: list[dict] = []
+
+    def with_span(docs: list[GoldDoc], row: ExportRow) -> list[GoldDoc]:
+        if row.doc_id is None or row.start is None or row.end is None:
+            diagnostics.append(
+                {
+                    "query_id": row.query_id,
+                    "doc_id": row.doc_id,
+                    "reason": "addendum tanpa span lengkap",
+                }
+            )
+            return docs
+        updated = list(docs)
+        for index, doc in enumerate(updated):
+            if doc.doc_id != row.doc_id:
+                continue
+            spans = list(doc.spans)
+            replaced = False
+            for span_index, span in enumerate(spans):
+                if span.start == row.start and span.end == row.end:
+                    if row.level > span.level:
+                        spans[span_index] = GoldSpan(
+                            span.start, span.end, span.quote or row.quote, row.level
+                        )
+                    replaced = True
+                    break
+            if not replaced:
+                spans.append(GoldSpan(row.start, row.end, row.quote, row.level))
+            updated[index] = GoldDoc(doc_id=doc.doc_id, spans=tuple(spans))
+            return updated
+        updated.append(
+            GoldDoc(
+                doc_id=row.doc_id,
+                spans=(GoldSpan(row.start, row.end, row.quote, row.level),),
+            )
+        )
+        return updated
+
+    for row in addendum:
+        position = positions.get(row.query_id)
+        if position is None:
+            diagnostics.append(
+                {"query_id": row.query_id, "reason": "addendum untuk query tidak dikenal"}
+            )
+            continue
+        query = golds[position]
+        if not query.answerable:
+            diagnostics.append(
+                {
+                    "query_id": row.query_id,
+                    "reason": "addendum pada query yang tidak answerable; answerability dipertahankan",
+                }
+            )
+            continue
+        if row.level < 1 or row.doc_id is None:
+            continue
+        docs = with_span(list(query.gold), row)
+        docs.sort(key=lambda doc: doc.doc_id)
+        golds[position] = GoldQuery(
+            query_id=query.query_id,
+            query=query.query,
+            slice=query.slice,
+            answerable=query.answerable,
+            gold=tuple(docs),
+            annotators=query.annotators,
+            note=query.note,
+        )
+
+    return golds, diagnostics
 
 
 def write_gold(path: Path, golds: Sequence[GoldQuery]) -> int:

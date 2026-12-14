@@ -1,0 +1,21 @@
+id: a3-verifier-v1
+title: A3 verifier enabled versus disabled on B4
+kind: generation
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: verifier-on, variant: B4, protocol: ladder_generation_v1}
+  - id: verifier-off
+    variant: B4
+    protocol: a3_verifier_ablation_v1
+    overrides: {verifier: false}
+seeds: [7, 17, 27]
+trace: "off"

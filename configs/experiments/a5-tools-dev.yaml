@@ -1,0 +1,24 @@
+id: a5-tools-dev-v1
+title: A5 tools available versus unavailable, B6 prompt fixed, dev only
+kind: tool
+stage: dev
+dataset:
+  name: tools-dev
+  dataset: tools
+  split: dev
+  queries: data/benchmark/tools/dev_tools.jsonl
+  qrels: data/benchmark/tools/dev_tools.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: tools-on, variant: B6, protocol: a5_tools_v1}
+  - id: tools-off
+    variant: B6
+    protocol: a5_tools_v1
+    status: provisional
+    reason: tools=false saat ini juga mematikan agentic wrapper dan temporal checker; kondisi registry-denial yang bersih perlu keputusan metodologis
+    overrides: {tools: false}
+seeds: [7, 17, 27]
+limit: 15
+trace: "off"
+notes: Framework validation only. Not a locked A5 result.

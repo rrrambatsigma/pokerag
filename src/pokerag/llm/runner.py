@@ -98,6 +98,12 @@ def run_variant(
     reranker: RerankerLike | None = None,
     trace_sink: dict[str, ExecutionTrace] | None = None,
     trace_enabled: bool = False,
+    strategy: str | None = None,
+    top_k: int | None = None,
+    candidate_k: int | None = None,
+    tools: bool | None = None,
+    research_protocol: str = "not_assessed",
+    no_overwrite: bool = False,
 ) -> Path:
     ladder_path = Path(ladder_path)
     ladder = load_ladder(ladder_path)
@@ -127,14 +133,18 @@ def run_variant(
         "sufficiency": sufficiency,
         "retry": retry,
         "sufficiency_threshold": sufficiency_threshold,
+        "strategy": strategy,
+        "top_k": top_k,
+        "candidate_k": candidate_k,
+        "tools": tools,
     }
     seed = ladder.sampling.seeds[run_index]
-
+    chosen_strategy = strategy or variant.retrieval.strategy
     effective_mode = mode or variant.retrieval.mode
     use_rerank = (variant.reranker if rerank is None else rerank) and effective_mode != "off"
     owns_retriever = False
     if effective_mode != "off" and retriever is None:
-        retriever = Retriever(cfg, strategy=variant.retrieval.strategy)
+        retriever = Retriever(cfg, strategy=chosen_strategy)
         owns_retriever = True
     if use_rerank and reranker is None and ladder.reranker is not None:
         reranker = CrossEncoderReranker(ladder.reranker, device=reranker_device)
@@ -152,6 +162,7 @@ def run_variant(
         index_version=getattr(retriever, "index_version", None),
         reranker_device=reranker_device,
         retrieval_config_path=str(retrieval_config),
+        research_protocol=research_protocol,
     )
 
     matcher = pipeline_matcher(config, cfg)
@@ -167,6 +178,9 @@ def run_variant(
     timing = {"warmup_ms": 0.0, "retrieval_pass_ms": 0.0, "inter_pass_ms": 0.0,
               "generation_pass_ms": 0.0, "model_load_ms": 0.0}
     run_id = new_run_id(variant_name, run_index)
+    run_dir = Path(out_root) / run_id
+    if no_overwrite and run_dir.exists():
+        raise FileExistsError(f"run sudah ada dan no_overwrite aktif: {run_dir}")
     if trace_enabled:
         try:
             import torch
@@ -231,11 +245,11 @@ def run_variant(
         load_started = time.perf_counter()
         base, _adapter_path = factory.build_base(config, prompts)
         timing["model_load_ms"] = round((time.perf_counter() - load_started) * 1000, 3)
-        if variant.tools:
+        if config.tools:
             catalog = load_document_catalog(cfg.index_config())
             tool_registry = build_registry(
                 catalog,
-                variant.tools,
+                config.tools,
                 max_output_chars=ladder.tool_policy.max_output_chars,
                 timeout_seconds=ladder.tool_policy.timeout_seconds,
             )
@@ -338,7 +352,7 @@ def run_variant(
         run_index=run_index,
         snapshot=cfg.index_config().snapshot,
         index_version=config.corpus.get("index_version") or "off",
-        strategy=variant.retrieval.strategy,
+        strategy=chosen_strategy,
         mode=str(config.retrieval["mode"]),
         config_path=ladder_path,
         prompt_path=root / variant.system_prompt,
@@ -376,7 +390,7 @@ def run_variant(
                 if config.retrieval["filter_allowed"] and query.filters is not None
             }
             or None,
-            "tools": list(variant.tools),
+            "tools": list(config.tools),
             "tool_policy": ladder.tool_policy.model_dump(),
             "tool_schema_sha256": (
                 tool_registry.schema_sha256() if tool_registry is not None else None
@@ -392,6 +406,7 @@ def run_variant(
                 config.sufficiency.get("threshold") if config.sufficiency else None
             ),
             "planner": config.planner,
+            "research_protocol": config.research_protocol,
             "verifier": bool(config.verifier and config.verifier.get("enabled")),
             "verifier_max_repairs": (
                 ladder.verifier.max_repairs if config.verifier else 0

@@ -4,55 +4,55 @@
 > ulang dan tidak ada vektor yang disentuh. Angka berasal dari
 > `chunks/<strategi>.parquet` dan `documents.parquet` pada snapshot ini.
 
-- snapshot: `pokerag-corpus-v1` — `5f898e4f98813909`
+- snapshot: `pokerag-corpus-v2` — `5eda7c8efc03f6fe`
 - tokenizer: `hf:BAAI/bge-m3`, budget 1024 token, `min_chars_keep` 80 karakter
 
 ## Ukuran dan biaya
 
 | Strategi | Unit | Parent | char p50 / p95 / max | token p50 / p95 / max | total token | dibuang | < min | cakupan |
 |---|---|---|---|---|---|---|---|---|
-| `fixed` | 9887 | 0 | 2048 / 2048 / 2048 | 597 / 781 / 1005 | 6,031,126 | 0 | 0 | 100.0% |
-| `heading` | 23767 | 0 | 1112 / 1200 / 1200 | 302 / 445 / 627 | 5,864,406 | 512 | 680 | 99.8% |
-| `hierarchical` | 24444 | 13410 | 600 / 1000 / 1000 | 241 / 363 / 512 | 5,630,591 | 1296 | 894 | 99.9% |
+| `fixed` | 11642 | 0 | 2048 / 2048 / 2048 | 598 / 784 / 1005 | 7,116,665 | 0 | 0 | 100.0% |
+| `heading` | 27902 | 0 | 1108 / 1200 / 1200 | 302 / 448 / 627 | 6,912,384 | 607 | 795 | 99.8% |
+| `hierarchical` | 28786 | 15803 | 600 / 1000 / 1000 | 241 / 365 / 512 | 6,643,517 | 1542 | 1048 | 99.9% |
 
 ## Integritas batas potongan
 
 | Strategi | mulai bersih | berhenti bersih | mulai di heading | mulai di tengah kata | berhenti di tengah kata | memotong batas h2 | mirip tabel |
 |---|---|---|---|---|---|---|---|
-| `fixed` | 6.6% | 3.4% | 3.3% | 57.3% | 55.8% | 2130 | 6.8% |
-| `heading` | 38.2% | 26.7% | 35.8% | 36.9% | 35.7% | 0 | 7.4% |
-| `hierarchical` | 15.9% | 11.1% | 13.0% | 51.4% | 50.9% | 0 | 7.9% |
+| `fixed` | 6.8% | 3.3% | 3.4% | 57.5% | 55.9% | 2539 | 6.9% |
+| `heading` | 38.7% | 26.8% | 36.4% | 36.6% | 35.4% | 0 | 7.7% |
+| `hierarchical` | 16.0% | 11.2% | 13.2% | 51.1% | 50.8% | 0 | 8.1% |
 
 ## Fragmentasi section
 
 | Strategi | section | utuh dalam 1 chunk | pecah ≥3 chunk | p50 | p95 | maks | tidak tersentuh |
 |---|---|---|---|---|---|---|---|
-| `fixed` | 12981 | 54.3% | 15.3% | 1 | 5 | 34 | 0 |
-| `heading` | 12981 | 40.0% | 29.0% | 2 | 7 | 55 | 512 |
-| `hierarchical` | 12981 | 50.3% | 24.4% | 1 | 10 | 77 | 511 |
+| `fixed` | 15262 | 53.8% | 15.7% | 1 | 5 | 34 | 0 |
+| `heading` | 15262 | 41.0% | 28.5% | 2 | 7 | 55 | 607 |
+| `hierarchical` | 15262 | 49.6% | 24.6% | 1 | 10 | 77 | 607 |
 
 ## Redundansi overlap
 
 | Strategi | karakter chunk | karakter unik | duplikat | redundansi | token duplikat (≈) |
 |---|---|---|---|---|---|
-| `fixed` | 19,953,878 | 17,504,726 | 2,449,152 | 12.3% | 612,288 |
-| `heading` | 19,365,170 | 17,471,279 | 1,893,891 | 9.8% | 473,473 |
-| `hierarchical` | 18,588,371 | 17,479,254 | 1,109,117 | 6.0% | 277,279 |
+| `fixed` | 23,491,196 | 20,609,660 | 2,881,536 | 12.3% | 720,384 |
+| `heading` | 22,775,478 | 20,569,948 | 2,205,530 | 9.7% | 551,382 |
+| `hierarchical` | 21,884,766 | 20,579,425 | 1,305,341 | 6.0% | 326,335 |
 
 ## Distribusi ukuran (token, unit saja)
 
 | Strategi | <200 | 200-400 | 400-600 | 600-800 | 800-1024 | >1024 |
 |---|---|---|---|---|---|---|
-| `fixed` | 91 | 95 | 4919 | 4390 | 392 | 0 |
-| `heading` | 9522 | 12238 | 2006 | 1 | 0 | 0 |
-| `hierarchical` | 10677 | 13113 | 654 | 0 | 0 | 0 |
+| `fixed` | 105 | 117 | 5707 | 5240 | 473 | 0 |
+| `heading` | 11128 | 14315 | 2458 | 1 | 0 | 0 |
+| `hierarchical` | 12517 | 15484 | 785 | 0 | 0 | 0 |
 
 ## Struktur parent/child (`hierarchical`)
 
-- parent: 13,410 (tidak di-embed), child: 24,444
+- parent: 15,803 (tidak di-embed), child: 28,786
 - child per parent: p50 2, p95 2, maks 2
 - parent tanpa child: 0
-- token di parent: 5,286,436 (tidak masuk index)
+- token di parent: 6,237,795 (tidak masuk index)
 - pelanggaran invariant child ⊂ parent: **0**
 
 ## Definisi

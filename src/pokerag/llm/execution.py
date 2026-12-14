@@ -215,6 +215,7 @@ def build_effective_config(
     index_version: str | None = None,
     reranker_device: str | None = None,
     retrieval_config_path: str | None = None,
+    research_protocol: str = "not_assessed",
 ) -> EffectiveConfig:
     variant = ladder.configs[variant_name]
     applied = _applied(overrides or {})
@@ -232,6 +233,8 @@ def build_effective_config(
     mode = applied.get("mode") or variant.retrieval.mode
     if mode not in ("off", "dense", "bm25", "hybrid"):
         raise ValueError(f"mode tidak dikenal: {mode}")
+    strategy = str(applied.get("strategy") or variant.retrieval.strategy)
+    top_k = int(applied.get("top_k") or variant.retrieval.top_k)
     uses_retrieval = mode != "off"
     rerank = _flag(variant.reranker, applied.get("rerank")) and uses_retrieval
     planner = _flag(variant.planner, applied.get("planner"))
@@ -246,18 +249,28 @@ def build_effective_config(
     if sufficiency and ladder.sufficiency is None:
         raise ValueError("config memakai sufficiency tetapi blok sufficiency tidak ada")
 
-    candidate_k = (
-        ladder.reranker.candidates
-        if rerank and ladder.reranker is not None
-        else variant.retrieval.top_k
+    candidate_k = int(
+        applied.get("candidate_k")
+        or (
+            ladder.reranker.candidates
+            if rerank and ladder.reranker is not None
+            else top_k
+        )
     )
+    if candidate_k < top_k:
+        raise ValueError("candidate_k tidak boleh lebih kecil dari top_k")
+    tools = list(variant.tools)
+    if applied.get("tools") is False:
+        tools = []
+    elif applied.get("tools") is True and not tools:
+        raise ValueError(f"{variant_name} tidak punya tool untuk diaktifkan")
     adapter_path, adapter = adapter_identity(variant, root, seed)
 
     return EffectiveConfig(
         variant=variant_name,
         canonical=not applied,
         ladder_conformity="conforming" if not applied else "overridden",
-        research_protocol="not_assessed",
+        research_protocol=research_protocol,
         overrides=applied,
         model=ladder.base_model.model_dump(),
         reranker=(
@@ -297,8 +310,8 @@ def build_effective_config(
         retrieval={
             "config": str(retrieval.index),
             "mode": mode,
-            "strategy": variant.retrieval.strategy,
-            "top_k": variant.retrieval.top_k,
+            "strategy": strategy,
+            "top_k": top_k,
             "candidate_k": candidate_k,
             "planner": planner,
             "filter_allowed": variant_name in FILTER_VARIANTS,
@@ -337,7 +350,7 @@ def build_effective_config(
             if verifier and ladder.verifier is not None
             else {"enabled": False}
         ),
-        tools=list(variant.tools),
+        tools=tools,
         tool_policy=ladder.tool_policy.model_dump(),
         planner=planner,
     )

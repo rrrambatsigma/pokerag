@@ -26,3 +26,6 @@ data/tmp/
 
 # Test qrels stay local until the benchmark is released
 data/benchmark/qrels/test*.jsonl
+
+# Materialized test provenance stays local with the qrels
+data/benchmark/qrels/test-*.provenance.json

@@ -1,0 +1,20 @@
+id: a7-budget-dev-v1
+title: A7 proposed evidence top-k conditions, dev only
+kind: generation
+stage: dev
+dataset:
+  name: dev
+  dataset: dev
+  split: dev
+  queries: data/benchmark/qrels/dev.jsonl
+  qrels: data/benchmark/qrels/dev.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: k3, variant: B4, protocol: a7_budget_v1, overrides: {top_k: 3, candidate_k: 20}}
+  - {id: k5, variant: B4, protocol: a7_budget_v1, overrides: {top_k: 5, candidate_k: 20}}
+  - {id: k10, variant: B4, protocol: a7_budget_v1, overrides: {top_k: 10, candidate_k: 20}}
+seeds: [7]
+limit: 3
+trace: "off"
+notes: Proposed dev conditions. Not finalized test settings.

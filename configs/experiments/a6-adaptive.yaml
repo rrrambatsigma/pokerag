@@ -1,0 +1,21 @@
+id: a6-adaptive-v1
+title: A6 fixed versus adaptive retrieval policy on B4
+kind: generation
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - id: fixed
+    variant: B4
+    protocol: a6_fixed_v1
+    overrides: {planner: false, sufficiency: false, retry: false}
+  - {id: adaptive, variant: B4, protocol: ladder_generation_v1}
+seeds: [7, 17, 27]
+trace: "off"

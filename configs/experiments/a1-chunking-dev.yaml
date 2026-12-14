@@ -1,0 +1,29 @@
+id: a1-chunking-dev-v1
+title: A1 chunking on development queries, retrieval only
+kind: retrieval
+stage: dev
+dataset:
+  name: dev
+  dataset: dev
+  split: dev
+  queries: data/benchmark/qrels/dev.jsonl
+  qrels: data/benchmark/qrels/dev.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - id: fixed
+    variant: B3
+    protocol: a1_chunking_v1
+    overrides: {strategy: fixed, mode: hybrid, rerank: false}
+  - id: heading
+    variant: B3
+    protocol: a1_chunking_v1
+    overrides: {strategy: heading, mode: hybrid, rerank: false}
+  - id: hierarchical
+    variant: B3
+    protocol: a1_chunking_v1
+    overrides: {strategy: hierarchical, mode: hybrid, rerank: false}
+seeds: [7]
+limit: 5
+trace: "off"
+notes: Small dev smoke only. Do not use test queries for tuning. Gold spans originate from heading annotation, so heading-origin pooling bias must be disclosed.

@@ -258,7 +258,13 @@ def build_audit(cfg: ChunkingConfig) -> dict:
     snap = cfg.snapshot_dir
     documents = pd.read_parquet(snap / "documents.parquet", columns=["doc_id", "text", "sections_json"])
     manifest_path = snap / "chunks_manifest.json"
+    if not manifest_path.exists():
+        manifest_path = Path(cfg.artifacts_root) / "raw/manifests/chunks_manifest.json"
     manifest = read_json(manifest_path) if manifest_path.exists() else {"strategies": {}}
+    snapshot_manifest_path = Path(cfg.artifacts_root) / "raw/manifests/snapshot.json"
+    snapshot_manifest = (
+        read_json(snapshot_manifest_path) if snapshot_manifest_path.exists() else {}
+    )
     audit: dict[str, dict] = {}
     for strategy in ("fixed", "heading", "hierarchical"):
         path = cfg.chunks_dir / f"{strategy}.parquet"
@@ -268,7 +274,7 @@ def build_audit(cfg: ChunkingConfig) -> dict:
         audit[strategy] = strategy_stats(strategy, documents, chunks, manifest)
     return {
         "snapshot": cfg.snapshot,
-        "snapshot_id": manifest.get("snapshot_id"),
+        "snapshot_id": manifest.get("snapshot_id") or snapshot_manifest.get("snapshot_id"),
         "tokenizer": manifest.get("tokenizer", cfg.tokenizer),
         "budget_tokens": manifest.get("budget_tokens", cfg.budget_tokens),
         "min_chars_keep": cfg.min_chars_keep,

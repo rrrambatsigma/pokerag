@@ -211,3 +211,15 @@ def test_load_judgments_reads_optional_labels(tmp_path: Path) -> None:
 
     assert judgments[0].correct is True and judgments[0].supported is False
     assert judgments[1].correct is None
+
+
+def test_answer_coverage_is_answerable_only() -> None:
+    answerable = gold("q1")
+    unanswerable = GoldQuery("q2", "none", "unanswerable", False, (), ("A1",))
+    result = evaluate_generation(
+        [answerable, unanswerable],
+        [prediction("q1", abstained=False), prediction("q2", abstained=True, citations=[])],
+    )
+    assert result["answerable"] == 1
+    assert result["answered_answerable"] == 1
+    assert result["answer_coverage"] == 1.0

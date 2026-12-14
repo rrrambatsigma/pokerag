@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pokerag.eval.metrics import overlaps
 from pokerag.eval.qrels import GoldQuery
 
+METRIC_VERSION = "v2"
 METRICS = (
     "abstain_correct",
     "false_confident",
@@ -156,6 +157,7 @@ def evaluate_generation(
                 "slice": gold.slice,
                 "note": gold.note,
                 "answerable": gold.answerable,
+                "abstained": prediction.abstained,
                 "scores": score_generation(gold, prediction, judged.get(gold.query_id)),
             }
         )
@@ -163,9 +165,14 @@ def evaluate_generation(
     by_slice: dict[str, dict] = {}
     for slice_name in sorted({row["slice"] for row in rows}):
         subset = [row for row in rows if row["slice"] == slice_name]
+        answerable = [row for row in subset if row["answerable"]]
+        answered = [row for row in answerable if not row["abstained"]]
         by_slice[slice_name] = {
             "queries": len(subset),
             "metrics": _summary(subset),
+            "answerable": len(answerable),
+            "answered_answerable": len(answered),
+            "answer_coverage": (len(answered) / len(answerable)) if answerable else None,
         }
 
     by_note: dict[str, dict] = {}
@@ -173,12 +180,17 @@ def evaluate_generation(
         subset = [row for row in rows if row["note"] == note]
         by_note[note] = {"queries": len(subset), "metrics": _summary(subset)}
 
+    answerable = [row for row in rows if row["answerable"]]
+    answered = [row for row in answerable if not row["abstained"]]
     return {
+        "metric_version": METRIC_VERSION,
         "queries": len(golds),
         "predictions": len(predictions),
         "missing": missing,
+        "answerable": len(answerable),
+        "answered_answerable": len(answered),
+        "answer_coverage": (len(answered) / len(answerable)) if answerable else None,
         "judged": sum(1 for gold in golds if gold.query_id in judged),
-        "answerable": sum(1 for gold in golds if gold.answerable),
         "unanswerable": sum(1 for gold in golds if not gold.answerable),
         "metrics": _summary(rows),
         "by_slice": by_slice,
@@ -188,6 +200,7 @@ def evaluate_generation(
                 "query_id": row["query_id"],
                 "slice": row["slice"],
                 "note": row["note"],
+                "abstained": row["abstained"],
                 "scores": row["scores"],
             }
             for row in rows
@@ -207,6 +220,7 @@ def render_markdown(result: dict, meta: dict | None = None) -> str:
         f"- queries: {result.get('queries', 0)}",
         f"- predictions: {result.get('predictions', 0)}",
         f"- missing predictions: {result.get('missing', 0)}",
+        f"- answer coverage: {result.get('answer_coverage')}",
         f"- judged: {result.get('judged', 0)}",
         f"- qrels: `{meta.get('qrels', '')}`",
         f"- predictions file: `{meta.get('predictions', '')}`",

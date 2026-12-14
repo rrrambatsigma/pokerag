@@ -1,0 +1,22 @@
+id: a3-verifier-dev-smoke-v1
+title: A3 execution plumbing on two dev queries
+kind: generation
+stage: dev
+dataset:
+  name: dev
+  dataset: dev
+  split: dev
+  queries: data/benchmark/qrels/dev.jsonl
+  qrels: data/benchmark/qrels/dev.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: verifier-on, variant: B4, protocol: ladder_generation_v1}
+  - id: verifier-off
+    variant: B4
+    protocol: a3_verifier_ablation_v1
+    overrides: {verifier: false}
+seeds: [7]
+limit: 2
+trace: "off"
+notes: Plumbing smoke only. Not an A3 result and not a benchmark run.
