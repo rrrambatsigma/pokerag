@@ -173,3 +173,19 @@ def test_b0_identity_does_not_claim_an_index_version(tmp_path: Path) -> None:
     effective = identity["effective_config"]
     assert effective["retrieval"]["mode"] == "off"
     assert effective["corpus"]["index_version"] is None
+
+
+def test_all_experiment_specs_load_with_machine_readable_status() -> None:
+    from pokerag.experiments.spec import load_spec
+
+    paths = sorted((ROOT / "configs/experiments").glob("*.yaml"))
+    assert paths
+    statuses: set[str] = set()
+    for path in paths:
+        spec = load_spec(path)
+        plans = expand(spec)
+        assert plans, path
+        for plan in plans:
+            assert plan.status in {"active", "provisional", "blocked"}
+            statuses.add(plan.status)
+    assert {"active", "provisional"}.issubset(statuses)

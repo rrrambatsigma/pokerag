@@ -77,6 +77,7 @@ def cmd_evaluate(args) -> int:
             judgments_path=args.judgments,
             qrels_path=args.qrels,
             allow_legacy_judgments=args.allow_legacy_judgments,
+            legacy_execution_sha256=args.legacy_execution_sha256,
         )
     )
     return 0
@@ -138,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--judgments", default=None)
     evaluate.add_argument("--qrels", default=None, help="score the same predictions against another qrels")
     evaluate.add_argument("--allow-legacy-judgments", action="store_true")
+    evaluate.add_argument("--legacy-execution-sha256", default=None)
     evaluate.set_defaults(func=cmd_evaluate)
 
     agg = sub.add_parser("aggregate")

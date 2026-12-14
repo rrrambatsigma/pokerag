@@ -138,6 +138,16 @@ def score_generation(
         "parametric_leak": None,
     }
     if prediction.abstained:
+        if judgment is not None and judgment.correct is not None and judgment.supported is not None:
+            scores["supported_correct"] = (
+                1.0 if judgment.correct and judgment.supported else 0.0
+            )
+            scores["unsupported_correct"] = (
+                1.0 if judgment.correct and not judgment.supported else 0.0
+            )
+        else:
+            scores["supported_correct"] = None
+            scores["unsupported_correct"] = None
         return scores
 
     citations = prediction.citations
@@ -177,6 +187,7 @@ def evaluate_generation(
     *,
     execution_sha256: str | None = None,
     allow_legacy_judgments: bool = False,
+    legacy_execution_sha256: str | None = None,
 ) -> dict:
     """Aggregate generation metrics overall, per slice, and per note.
 
@@ -184,21 +195,31 @@ def evaluate_generation(
     Query-only legacy judgments are accepted only when explicitly requested and
     are reported as legacy-bound.
     """
+    if allow_legacy_judgments and legacy_execution_sha256 != execution_sha256:
+        raise ValueError(
+            "legacy query-only judgments harus diikat ke satu execution_sha256 yang sama"
+        )
     by_query = {prediction.query_id: prediction for prediction in predictions}
     exact: dict[tuple[str, str, str], Judgment] = {}
     legacy: dict[str, Judgment] = {}
+    invalid_exact: set[tuple[str, str, str]] = set()
+    invalid_legacy: set[str] = set()
     duplicates = 0
     unbound = 0
     for judgment in judgments or ():
         if judgment.execution_sha256 and judgment.prediction_sha256:
             key = (judgment.query_id, judgment.execution_sha256, judgment.prediction_sha256)
-            if key in exact:
+            if key in exact or key in invalid_exact:
                 duplicates += 1
+                invalid_exact.add(key)
+                exact.pop(key, None)
                 continue
             exact[key] = judgment
         elif not judgment.execution_sha256 and not judgment.prediction_sha256:
-            if judgment.query_id in legacy:
+            if judgment.query_id in legacy or judgment.query_id in invalid_legacy:
                 duplicates += 1
+                invalid_legacy.add(judgment.query_id)
+                legacy.pop(judgment.query_id, None)
                 continue
             legacy[judgment.query_id] = judgment
         else:
@@ -271,9 +292,14 @@ def evaluate_generation(
         "metric_denominators": {
             "correct": len(answerable_judged),
             "supported": len(answerable_judged),
+            "supported_correct": len(answerable_judged),
+            "unsupported_correct": len(answerable_judged),
             "answer_coverage": len(answerable),
             "citation_precision": len(answered),
             "citation_recall": len(answered),
+            "false_refusal": len(answerable),
+            "abstain_correct": sum(1 for row in rows if not row["answerable"]),
+            "false_confident": sum(1 for row in rows if not row["answerable"]),
         },
         "legacy_judgments": legacy_used,
         "unbound_judgments": unbound,

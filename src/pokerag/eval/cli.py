@@ -207,6 +207,7 @@ def cmd_generation(args: argparse.Namespace) -> int:
         judgments,
         execution_sha256=args.execution_sha256,
         allow_legacy_judgments=args.allow_legacy_judgments,
+        legacy_execution_sha256=args.legacy_execution_sha256,
     )
 
     meta = {
@@ -427,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     generation.add_argument("--judgments", default=None, help="JSONL judgment dengan execution/prediction binding")
     generation.add_argument("--execution-sha256", default=None)
     generation.add_argument("--allow-legacy-judgments", action="store_true")
+    generation.add_argument("--legacy-execution-sha256", default=None)
     generation.add_argument("--output", default="artifacts/reports/generation.json")
     generation.add_argument("--docs", default="docs/experiments/generation.md")
     generation.add_argument("--no-docs", action="store_true")

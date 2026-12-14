@@ -277,8 +277,10 @@ data/benchmark/qrels/test.authorization.json
 The authorization file records `lock_sha256`, dataset paths and hashes,
 snapshot, index versions, protocol, code SHA, approver, timestamp, and an
 `authorization_id`. The CLI token is the `authorization_id`, not an arbitrary
-file hash. No authorization file exists in this work package, so every locked
-spec is blocked even if its stage is downgraded.
+file hash. The canonical payload includes approved `execution_sha256` and
+`effective_config_sha256` lists, so changing overrides, limits, seed, or
+protocol cannot inherit an approval. No authorization file exists in this work
+package, so every locked spec is blocked even if its stage is downgraded.
 
 ## Execution versus evaluation identity
 
@@ -298,3 +300,42 @@ records final evidence chunk IDs, document IDs, offsets, scores, ranks, snapshot
 index identity, retrieval mode, explicit skipped state for B0/B1, context
 characters, and total model input tokens. It does not duplicate passage text.
 The artifact is hashed in `run.json` and validated before reuse or evaluation.
+
+## Micro-patch: authorization, judgments, rankings
+
+Authorization IDs are recomputed from the canonical payload. Every approval
+must bind at least one approved `execution_sha256`; an `effective_config_sha256`
+list may be added as a second check but cannot replace the execution identity.
+Effective configuration alone does not cover the dataset limit or query
+selection, so a limit or query subset change cannot inherit an approval. Locked
+input detection also checks known lock entries by path and content hash, so
+removing the lock field or relabelling a locked split as dev does not make it
+executable. A blocked or provisional condition is reported and skipped without
+blocking unrelated ready conditions.
+
+Legacy query-only judgments are bound to exactly one execution SHA. Conflicting
+duplicate judgments invalidate the key instead of silently choosing the first.
+Abstained predictions without a judgment have `supported_correct` and
+`unsupported_correct` as `null`; automatic `false_refusal` remains separate.
+Judgment applicability is explicit:
+
+- `correct`, `supported`, `supported_correct`, and `unsupported_correct` use
+  human-judged answerable queries as their denominator.
+- `false_refusal` and `false_confident` use automatic answerability only.
+- `citation_precision` and `citation_recall` use predictions with citations;
+  `answer_coverage` uses answerable judged queries.
+- Unjudged queries stay out of the mean; they are never counted as failures.
+
+Stored rankings are keyed by query ID and checked against the qrels query text.
+An explicitly observed `top_hits: []` is a valid empty result; a missing ranking
+is rejected, not scored as zero recall. Rescoring rejects cutoffs beyond the
+stored retrieval depth and reports `missing_queries`, `coverage`,
+`skipped_queries`, and `unused_rankings`, so pool-only versus augmented
+eligibility differences stay visible. The augmented run already captures the
+full query-id set; pool-only scoring reuses those rankings and never reruns
+retrieval.
+
+Generation runs against legacy dev qrels are evaluated as
+`generation-cost` with `quality_status: not_assessed_legacy_qrels`. Cost and
+automatic behavior remain available; correctness, support, citation quality,
+and answer coverage stay null.

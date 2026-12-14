@@ -328,8 +328,8 @@ def validate_completed_run(
                 continue
             for row in block.get("per_query", []):
                 observed.append(str(row.get("query_id") or ""))
-                if not row.get("top_hits"):
-                    problems.append(f"top_hits kosong: {row.get('query_id')}")
+                if "top_hits" not in row:
+                    problems.append(f"top_hits tidak tercatat: {row.get('query_id')}")
         if observed != eligible:
             problems.append("per_query retrieval tidak cocok dengan query eligible")
         manifest_payload = read_json(manifest)

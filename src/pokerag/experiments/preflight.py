@@ -123,9 +123,9 @@ def preflight(
         lock = read_json(lock_path)
     if stage == "final" and not spec.dataset.lock:
         dataset["problems"].append("final membutuhkan lock manifest")
-    if is_locked(spec) and not spec.dataset.lock:
+    if is_locked(spec, root) and not spec.dataset.lock:
         dataset["problems"].append("locked dataset tanpa lock path")
-    if is_locked(spec) and stage != "final":
+    if is_locked(spec, root) and stage != "final":
         dataset["problems"].append("locked test hanya boleh dieksekusi pada stage final")
     dataset["ok"] = not dataset["problems"]
 
@@ -160,11 +160,12 @@ def preflight(
                 stage=stage,
                 authorization_tokens=authorization_tokens,
                 effective_config=identity.get("effective_config"),
+                execution_sha256=identity.get("execution_sha256"),
                 protocol=plan.protocol,
             )
             if not guard["ok"]:
                 reasons.extend(guard["problems"])
-                if guard["locked"]:
+                if guard["locked"] and plan.status == "active":
                     dataset["problems"].extend(guard["problems"])
                     dataset["ok"] = False
         except Exception as error:  # preflight reports, it does not hide

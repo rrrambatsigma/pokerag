@@ -26,12 +26,18 @@ def evaluate_run(
     judgments_path: str | Path | None = None,
     qrels_path: str | Path | None = None,
     allow_legacy_judgments: bool = False,
+    legacy_execution_sha256: str | None = None,
 ) -> dict:
     path = Path(path)
     problems = validate_completed_run(path)
     if problems:
         raise ValueError(f"{path}: completed run tidak valid: {problems}")
     payload = _run_payload(path)
+    execution_sha = payload.get("execution_sha256")
+    if allow_legacy_judgments and legacy_execution_sha256 != execution_sha:
+        raise ValueError(
+            "legacy query-only judgments harus diikat ke satu execution_sha256 yang sama"
+        )
     identity = payload.get("execution_identity") or {}
     kind = payload.get("kind")
     if kind == "retrieval":
@@ -73,7 +79,7 @@ def evaluate_run(
     qrels_path_obj = Path(selected_qrels)
     first_qrel = next(iter(read_jsonl(qrels_path_obj)), None)
     if first_qrel is None or "gold" not in first_qrel:
-        raise ValueError(f"{qrels_path_obj}: generation evaluation membutuhkan GoldQuery qrels")
+        return _cost_only(path, qrels_path_obj, payload, identity)
     golds = load_gold(qrels_path_obj)
     predictions = load_predictions(path / "predictions.jsonl")
     judgments = load_judgments(Path(judgments_path)) if judgments_path else []
@@ -83,6 +89,7 @@ def evaluate_run(
         judgments,
         execution_sha256=payload.get("execution_sha256"),
         allow_legacy_judgments=allow_legacy_judgments,
+        legacy_execution_sha256=legacy_execution_sha256,
     )
     cost_by_query = {}
     requests_path = path / "requests.jsonl"
@@ -127,18 +134,95 @@ def evaluate_run(
     }
 
 
+def _cost_only(path: Path, qrels_path: Path, payload: dict, identity: dict) -> dict:
+    """Cost and automatic behavior only; quality is explicitly not assessed."""
+    predictions = {row.query_id: row for row in load_predictions(path / "predictions.jsonl")}
+    requests = list(read_jsonl(path / "requests.jsonl")) if (path / "requests.jsonl").is_file() else []
+    per_query = []
+    for row in requests:
+        query_id = str(row.get("query_id"))
+        per_query.append(
+            {
+                "query_id": query_id,
+                "abstained": predictions[query_id].abstained if query_id in predictions else None,
+                "cost": {
+                    "latency_ms": row.get("latency_ms"),
+                    "input_tokens": row.get("input_tokens"),
+                    "output_tokens": row.get("output_tokens"),
+                    "repairs": row.get("repairs"),
+                    "error": row.get("error"),
+                },
+            }
+        )
+    manifest = read_json(path / "manifest.json")
+    result = {
+        "metric_version": "cost-only-v1",
+        "quality_status": "not_assessed_legacy_qrels",
+        "metrics": {
+            "correct": None,
+            "supported": None,
+            "supported_correct": None,
+            "unsupported_correct": None,
+            "citation_precision": None,
+            "citation_recall": None,
+            "answer_coverage": None,
+            "false_refusal": None,
+            "false_confident": None,
+        },
+        "metric_denominators": {key: None for key in (
+            "correct", "supported", "citation_precision", "citation_recall", "answer_coverage"
+        )},
+        "cost": {
+            "manifest_summary": manifest.get("summary"),
+            "timing": manifest.get("extra", {}).get("timing"),
+        },
+        "per_query": per_query,
+        "meta": {
+            "qrels": str(qrels_path),
+            "qrels_sha256": sha256_file(qrels_path),
+            "predictions": str(path / "predictions.jsonl"),
+            "execution_sha256": payload.get("execution_sha256"),
+        },
+    }
+    evaluation_identity = {
+        "run_execution_sha256": payload.get("execution_sha256"),
+        "qrels_sha256": sha256_file(qrels_path),
+        "metric_version": "cost-only-v1",
+    }
+    result["evaluation_identity"] = evaluation_identity
+    return {
+        "execution_sha256": payload.get("execution_sha256"),
+        "kind": "generation-cost",
+        "identity": identity,
+        "result": result,
+        "evaluation_identity": evaluation_identity,
+        "evaluation_sha256": sha256_json({"identity": evaluation_identity, "result": result}),
+    }
+
+
 def evaluate_experiment(
     experiment_dir: str | Path,
     *,
     judgments_path: str | Path | None = None,
     qrels_path: str | Path | None = None,
     allow_legacy_judgments: bool = False,
+    legacy_execution_sha256: str | None = None,
 ) -> dict:
     experiment_dir = Path(experiment_dir)
+    if allow_legacy_judgments and not legacy_execution_sha256:
+        raise ValueError("evaluate_experiment membutuhkan legacy_execution_sha256")
     refs_path = experiment_dir / "refs.jsonl"
     if not refs_path.is_file():
         raise FileNotFoundError(f"refs.jsonl tidak ada: {refs_path}")
     refs = list(read_jsonl(refs_path))
+    if allow_legacy_judgments:
+        matched = [
+            ref for ref in refs
+            if ref.get("outcome") in ("executed", "reused")
+            and ref.get("execution_sha256") == legacy_execution_sha256
+        ]
+        if len(matched) != 1:
+            raise ValueError("legacy judgments harus diikat ke tepat satu execution di experiment")
     metrics_dir = experiment_dir / "metrics"
     metrics_dir.mkdir(parents=True, exist_ok=True)
     entries: list[dict] = []
@@ -153,11 +237,15 @@ def evaluate_experiment(
         if not execution_sha or execution_sha in seen:
             continue
         seen.add(execution_sha)
+        use_legacy = bool(
+            allow_legacy_judgments and legacy_execution_sha256 == execution_sha
+        )
         result = evaluate_run(
             path,
             judgments_path=judgments_path,
             qrels_path=qrels_path,
-            allow_legacy_judgments=allow_legacy_judgments,
+            allow_legacy_judgments=use_legacy,
+            legacy_execution_sha256=legacy_execution_sha256,
         )
         evaluation_sha = result["evaluation_sha256"]
         evaluation_path = metrics_dir / f"{execution_sha}-{evaluation_sha[:12]}.json"

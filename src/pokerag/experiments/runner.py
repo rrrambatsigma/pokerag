@@ -247,10 +247,10 @@ def run_experiment(
         authorization_tokens=authorization_tokens,
     )
     if not report["dataset"]["ok"]:
-        if is_locked(spec):
+        if is_locked(spec, root):
             raise PermissionError("locked dataset belum diotorisasi atau tidak valid; lihat preflight")
         raise RuntimeError("dataset preflight gagal; lihat report")
-    if is_locked(spec):
+    if is_locked(spec, root):
         if not report["ok"]:
             raise PermissionError("locked dataset belum diotorisasi atau tidak valid; lihat preflight")
     elif stage == "final" and not report["ok"]:

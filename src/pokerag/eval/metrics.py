@@ -266,6 +266,89 @@ def evaluate_gold(
     return result
 
 
+def evaluate_ranked(
+    rankings: dict[str, Sequence[Hit]],
+    golds: Sequence[GoldQuery],
+    *,
+    modes: Sequence[str],
+    ks: Sequence[int],
+    slices: Sequence[str] | None = None,
+) -> dict:
+    """Score already-observed rankings keyed by query id.
+
+    A missing key means the query was not executed and is excluded from the
+    metric denominator. An explicitly present empty list is an observed empty
+    ranking and is scored normally.
+    """
+    cuts = sorted({int(k) for k in ks})
+    if not cuts or cuts[0] < 1:
+        raise ValueError("ks harus berisi angka >= 1")
+    allowed = set(slices) if slices else None
+    eligible = [
+        gold for gold in golds
+        if gold.answerable and gold.gold and (allowed is None or gold.slice in allowed)
+    ]
+    missing = [gold.query_id for gold in eligible if gold.query_id not in rankings]
+    present = [gold for gold in eligible if gold.query_id in rankings]
+    eligible_ids = {gold.query_id for gold in eligible}
+    skipped_ids = sorted(
+        gold.query_id for gold in golds if gold.answerable and not gold.gold
+    )
+    unused = sorted(set(rankings) - eligible_ids)
+    keys = [f"{metric}@{k}" for metric in METRICS for k in cuts]
+    result: dict = {
+        "metric_version": METRIC_VERSION,
+        "ranking_key": "query_id",
+        "queries": len(golds),
+        "eligible": len(eligible),
+        "usable": len(present),
+        "covered": len(present),
+        "missing_queries": missing,
+        "coverage": (len(present) / len(eligible)) if eligible else None,
+        "answerable": sum(1 for gold in golds if gold.answerable),
+        "unanswerable": sum(1 for gold in golds if not gold.answerable),
+        "skipped": len(skipped_ids),
+        "skipped_queries": skipped_ids,
+        "unused_rankings": unused,
+        "ks": cuts,
+        "slices": sorted({gold.slice for gold in present}),
+        "modes": {},
+    }
+    for mode in modes:
+        rows = [
+            {
+                "query_id": gold.query_id,
+                "slice": gold.slice,
+                "scores": score_query(list(rankings[gold.query_id]), gold, cuts),
+                "top_doc_ids": [hit.doc_id for hit in rankings[gold.query_id]],
+                "top_chunk_ids": [hit.chunk_id for hit in rankings[gold.query_id]],
+                "top_hits": [
+                    {
+                        "chunk_id": hit.chunk_id,
+                        "doc_id": hit.doc_id,
+                        "char_start": hit.char_start,
+                        "char_end": hit.char_end,
+                        "score": hit.score,
+                        "rank": hit.rank,
+                        "source": hit.source,
+                    }
+                    for hit in rankings[gold.query_id]
+                ],
+            }
+            for gold in present
+        ]
+        by_slice = {}
+        for slice_name in sorted({row["slice"] for row in rows}):
+            subset = [row for row in rows if row["slice"] == slice_name]
+            by_slice[slice_name] = {"queries": len(subset), "summary": _mean(subset, keys)}
+        result["modes"][mode] = {
+            "summary": _mean(rows, keys) if rows else {},
+            "by_slice": by_slice,
+            "per_query": rows,
+        }
+    return result
+
+
 def _metric_columns(ks: Sequence[int]) -> list[str]:
     return [f"{metric}@{k}" for metric in METRICS for k in ks]
 

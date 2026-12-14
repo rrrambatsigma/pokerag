@@ -133,7 +133,9 @@ def test_missing_judgment_is_none_and_ignored_in_the_mean() -> None:
         [answerable, unjudged],
         [prediction("q1"), prediction("q2")],
         judgments=[Judgment("q1", correct=True, supported=True)],
+        execution_sha256="run-a",
         allow_legacy_judgments=True,
+        legacy_execution_sha256="run-a",
     )
 
     assert result["judged"] == 1
@@ -251,7 +253,8 @@ def test_legacy_judgment_requires_explicit_binding() -> None:
     legacy = Judgment("q1", correct=True, supported=True)
     rejected = evaluate_generation([gold("q1")], [pred], [legacy], execution_sha256="run-a")
     accepted = evaluate_generation(
-        [gold("q1")], [pred], [legacy], execution_sha256="run-a", allow_legacy_judgments=True
+        [gold("q1")], [pred], [legacy], execution_sha256="run-a",
+        allow_legacy_judgments=True, legacy_execution_sha256="run-a"
     )
     assert rejected["judged"] == 0
     assert accepted["judged"] == 1
@@ -265,4 +268,26 @@ def test_missing_judgment_denominators_are_explicit() -> None:
     assert result["judgment_coverage"] == 0.0
     assert result["metric_denominators"]["correct"] == 0
     assert result["metric_denominators"]["answer_coverage"] == 2
+    assert result["metrics"]["correct"] is None
+
+
+def test_abstained_answer_without_judgment_is_not_a_supported_failure() -> None:
+    scores = score_generation(gold(), prediction(abstained=True), None)
+    assert scores["false_refusal"] == 1.0
+    assert scores["correct"] is None
+    assert scores["supported"] is None
+    assert scores["supported_correct"] is None
+    assert scores["unsupported_correct"] is None
+
+
+def test_conflicting_duplicate_judgment_is_invalidated() -> None:
+    pred = prediction("q1")
+    digest = prediction_content_sha256(pred)
+    judgments = [
+        Judgment("q1", correct=True, supported=True, execution_sha256="run-a", prediction_sha256=digest),
+        Judgment("q1", correct=False, supported=False, execution_sha256="run-a", prediction_sha256=digest),
+    ]
+    result = evaluate_generation([gold("q1")], [pred], judgments, execution_sha256="run-a")
+    assert result["judged"] == 0
+    assert result["duplicate_judgments"] == 1
     assert result["metrics"]["correct"] is None

@@ -23,8 +23,38 @@ def resolve(root: str | Path, value: str | Path) -> Path:
     return path if path.is_absolute() else (Path(root).resolve() / path)
 
 
-def is_locked(spec: ExperimentSpec) -> bool:
-    return bool(spec.dataset.lock) or spec.dataset.split in LOCKED_SPLITS
+def default_lock_path(root: str | Path = ".") -> Path:
+    return Path(root).resolve() / "data/benchmark/qrels/test.lock.json"
+
+
+def _matches_default_lock(spec: ExperimentSpec, root: str | Path) -> bool:
+    lock_path = default_lock_path(root)
+    if not lock_path.is_file():
+        return False
+    try:
+        lock = read_json(lock_path)
+    except Exception:
+        return False
+    qrels = resolve(root, spec.dataset.qrels)
+    queries = resolve(root, spec.dataset.queries)
+    for entry in (lock.get("datasets") or {}).values():
+        entry_qrels = resolve(root, entry.get("qrels_path", ""))
+        entry_queries = resolve(root, entry.get("queries_path", ""))
+        if entry_qrels == qrels or entry_queries == queries:
+            return True
+        if qrels.is_file() and sha256_file(qrels) == entry.get("qrels_sha256"):
+            return True
+        if queries.is_file() and sha256_file(queries) == entry.get("queries_sha256"):
+            return True
+    return False
+
+
+def is_locked(spec: ExperimentSpec, root: str | Path = ".") -> bool:
+    return (
+        bool(spec.dataset.lock)
+        or spec.dataset.split in LOCKED_SPLITS
+        or _matches_default_lock(spec, root)
+    )
 
 
 def authorization_path(lock_path: str | Path) -> Path:
@@ -35,25 +65,31 @@ def authorization_path(lock_path: str | Path) -> Path:
     return lock.with_name(lock.stem + ".authorization.json")
 
 
-def authorization_id(
+def authorization_payload(
     entry: Mapping[str, Any],
     *,
     protocol: str,
     code_sha: str,
     snapshot: str | None,
     index_versions: Mapping[str, str],
-) -> str:
-    return sha256_json(
-        {
-            "dataset": entry.get("name") or entry.get("mode"),
-            "qrels_sha256": entry.get("qrels_sha256"),
-            "queries_sha256": entry.get("queries_sha256"),
-            "protocol": protocol,
-            "code_sha": code_sha,
-            "snapshot": snapshot,
-            "index_versions": dict(sorted(index_versions.items())),
-        }
-    )
+    effective_config_sha256: Iterable[str] = (),
+    execution_sha256: Iterable[str] = (),
+) -> dict:
+    return {
+        "dataset": entry.get("name") or entry.get("mode"),
+        "qrels_sha256": entry.get("qrels_sha256"),
+        "queries_sha256": entry.get("queries_sha256"),
+        "protocol": protocol,
+        "code_sha": code_sha,
+        "snapshot": snapshot,
+        "index_versions": dict(sorted(index_versions.items())),
+        "effective_config_sha256": sorted(set(effective_config_sha256)),
+        "execution_sha256": sorted(set(execution_sha256)),
+    }
+
+
+def authorization_id(payload: Mapping[str, Any]) -> str:
+    return sha256_json(payload)
 
 
 def _entry_for(spec: ExperimentSpec, root: Path, lock: Mapping[str, Any]) -> tuple[str | None, dict | None]:
@@ -65,6 +101,14 @@ def _entry_for(spec: ExperimentSpec, root: Path, lock: Mapping[str, Any]) -> tup
         if entry_qrels == qrels and entry_queries == queries:
             return name, dict(entry)
     return None, None
+
+
+def _expected_snapshot(effective: Mapping[str, Any] | None) -> str | None:
+    if not effective:
+        return None
+    if effective.get("kind") == "retrieval":
+        return (effective.get("index") or {}).get("snapshot")
+    return (effective.get("corpus") or {}).get("snapshot")
 
 
 def _expected_index(effective: Mapping[str, Any] | None) -> dict[str, str]:
@@ -92,12 +136,13 @@ def locked_dataset_report(
     stage: str | None = None,
     authorization_tokens: Iterable[str] | None = None,
     effective_config: Mapping[str, Any] | None = None,
+    execution_sha256: str | None = None,
     protocol: str | None = None,
 ) -> dict:
     root = Path(root).resolve()
     stage = stage or spec.stage
     tokens = [str(item) for item in (authorization_tokens or []) if item]
-    if not is_locked(spec):
+    if not is_locked(spec, root):
         return {
             "locked": False,
             "ok": True,
@@ -110,17 +155,30 @@ def locked_dataset_report(
         }
     problems: list[str] = []
     if not spec.dataset.lock:
-        problems.append("locked dataset tanpa lock path")
-        return {
-            "locked": True,
-            "ok": False,
-            "problems": problems,
-            "lock_path": None,
-            "authorization_path": None,
-            "lock_sha256": None,
-            "entry": None,
-            "authorization_ids": [],
-        }
+        found = default_lock_path(root)
+        if not found.is_file():
+            problems.append("locked dataset tanpa lock path")
+            return {
+                "locked": True,
+                "ok": False,
+                "problems": problems,
+                "lock_path": None,
+                "authorization_path": None,
+                "lock_sha256": None,
+                "entry": None,
+                "authorization_ids": [],
+            }
+        spec = spec.model_copy(update={"dataset": spec.dataset.model_copy(update={"lock": str(found)})})
+        # Re-enter with the known default lock path.
+        return locked_dataset_report(
+            spec,
+            root=root,
+            stage=stage,
+            authorization_tokens=authorization_tokens,
+            effective_config=effective_config,
+            execution_sha256=execution_sha256,
+            protocol=protocol,
+        )
     lock_path = resolve(root, spec.dataset.lock)
     if not lock_path.is_file():
         problems.append(f"lock tidak ada: {lock_path}")
@@ -178,6 +236,10 @@ def locked_dataset_report(
         if entry.get("queries_sha256") != queries_hash:
             problems.append("queries hash tidak cocok dengan lock")
         expected_index = _expected_index(effective_config)
+        expected_config_sha = sha256_json(dict(effective_config)) if effective_config else None
+        expected_snapshot = _expected_snapshot(effective_config)
+        if expected_snapshot and lock.get("snapshot") and expected_snapshot != lock.get("snapshot"):
+            problems.append("effective snapshot tidak cocok dengan lock")
         for candidate in authorizations:
             if candidate.get("dataset") != entry_name:
                 continue
@@ -194,15 +256,31 @@ def locked_dataset_report(
             candidate_index = candidate.get("index_versions") or {}
             if candidate_index != expected_index:
                 continue
-            candidate_id = candidate.get("authorization_id") or authorization_id(
+            approved_exec = sorted(str(item) for item in (candidate.get("execution_sha256") or []))
+            approved_config = sorted(str(item) for item in (candidate.get("effective_config_sha256") or []))
+            if not approved_exec:
+                # Effective config alone does not cover the dataset limit and
+                # query selection, so an execution identity must be approved.
+                problems.append("authorization tidak mengikat execution identity")
+                continue
+            if execution_sha256 is None:
+                problems.append("execution identity tidak diberikan untuk authorization")
+                continue
+            if execution_sha256 not in approved_exec:
+                continue
+            if approved_config and (expected_config_sha is None or expected_config_sha not in approved_config):
+                continue
+            canonical = authorization_payload(
                 {"name": entry_name, **entry},
                 protocol=str(candidate.get("protocol") or ""),
                 code_sha=str(code_sha or ""),
                 snapshot=lock.get("snapshot"),
-                index_versions=expected_index,
+                index_versions=candidate_index,
+                effective_config_sha256=approved_config,
+                execution_sha256=approved_exec,
             )
-            if candidate.get("authorization_id") != candidate_id:
-                problems.append("authorization_id tidak konsisten dengan isi authorization")
+            if candidate.get("authorization_id") != authorization_id(canonical):
+                problems.append("authorization_id tidak konsisten dengan payload kanonik")
                 continue
             matching.append(candidate)
         if not matching:
@@ -230,10 +308,11 @@ def enforce_locked_dataset(
     stage: str | None = None,
     authorization_tokens: Iterable[str] | None = None,
     effective_configs: Mapping[str, Mapping[str, Any]] | None = None,
+    execution_sha256: str | None = None,
     protocol: str | None = None,
 ) -> dict:
     """Raise before any execution when a locked dataset is not authorized."""
-    if not is_locked(spec):
+    if not is_locked(spec, root):
         return locked_dataset_report(spec, root=root, stage=stage)
     report = locked_dataset_report(
         spec,
@@ -241,6 +320,7 @@ def enforce_locked_dataset(
         stage=stage,
         authorization_tokens=authorization_tokens,
         effective_config=next(iter(effective_configs.values())) if effective_configs else None,
+        execution_sha256=execution_sha256,
         protocol=protocol,
     )
     if not report["ok"]:

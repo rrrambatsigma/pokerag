@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from pokerag.core.jsonl import write_json, write_jsonl
 from pokerag.experiments.cli import main as cli_main
 from pokerag.experiments.identity import build_execution_identity, find_execution, run_dir, validate_completed_run
@@ -178,3 +180,62 @@ def test_previous_experiment_result_is_archived(tmp_path: Path) -> None:
     assert history[0].read_text(encoding="utf-8") == '{"old": true}\n'
     _preserve(path)
     assert len(list((tmp_path / "history").glob("result-*.json"))) == 1
+
+
+def test_legacy_judgments_are_bound_to_one_execution(tmp_path: Path) -> None:
+    from pokerag.experiments.evaluate import evaluate_run
+    from pokerag.experiments.identity import build_execution_identity
+
+    spec = make_spec(tmp_path)
+    spec.kind = "generation"
+    plan = expand(spec)[0]
+    identity = build_execution_identity(spec, plan, root=tmp_path)
+    path = run_dir(tmp_path, identity["execution_sha256"])
+    _fake_generation_run(path, identity, ["q1"])
+    judgments = tmp_path / "judgments.jsonl"
+    write_jsonl(judgments, [{"query_id": "q1", "correct": True, "supported": True}])
+    with pytest.raises(ValueError, match="legacy"):
+        evaluate_run(
+            path,
+            judgments_path=judgments,
+            allow_legacy_judgments=True,
+            legacy_execution_sha256="other-run",
+        )
+
+
+def test_evaluate_experiment_requires_explicit_legacy_execution(tmp_path: Path) -> None:
+    from pokerag.experiments.evaluate import evaluate_experiment
+    with pytest.raises(ValueError, match="legacy_execution_sha256"):
+        evaluate_experiment(tmp_path, allow_legacy_judgments=True)
+
+
+def test_dev_generation_with_legacy_qrels_is_cost_only(tmp_path: Path) -> None:
+    import json
+    from pokerag.core.hashing import sha256_file
+    from pokerag.experiments.evaluate import evaluate_run
+    from pokerag.experiments.identity import build_execution_identity
+
+    prepare_root(tmp_path)
+    queries = tmp_path / "queries.jsonl"
+    legacy = tmp_path / "legacy.jsonl"
+    write_jsonl(queries, [{"query_id": "q1", "text": "one"}])
+    write_jsonl(legacy, [{"query_id": "q1", "query": "one", "doc_id": "d1"}])
+    spec = ExperimentSpec(
+        id="cost",
+        title="cost",
+        kind="generation",
+        stage="dev",
+        dataset=DatasetSpec(name="dev", dataset="dev", split="dev", queries=str(queries), qrels=str(legacy)),
+        conditions=[ConditionSpec(id="B4", variant="B4", protocol="ladder_generation_v1")],
+        seeds=[7],
+        fixed={"retrieval_config": "configs/retrieval.qdrant.yaml"},
+    )
+    plan = expand(spec)[0]
+    identity = build_execution_identity(spec, plan, root=tmp_path)
+    path = run_dir(tmp_path, identity["execution_sha256"])
+    _fake_generation_run(path, identity, ["q1"])
+    result = evaluate_run(path)
+    assert result["kind"] == "generation-cost"
+    assert result["result"]["quality_status"] == "not_assessed_legacy_qrels"
+    assert result["result"]["metrics"]["correct"] is None
+    assert result["result"]["per_query"][0]["query_id"] == "q1"
