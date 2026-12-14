@@ -251,7 +251,13 @@ uv run pokerag-experiment --root . run configs/experiments/a2-retrieval-dev.yaml
 uv run pokerag-experiment --root . run configs/experiments/a2-retrieval-dev.yaml
 uv run pokerag-experiment evaluate artifacts/experiments/a2-retrieval-dev-v1
 uv run pokerag-experiment aggregate artifacts/experiments/a2-retrieval-dev-v1
+uv run pokerag-experiment rescore --run artifacts/experiments/_runs/<sha> \
+  --qrels data/benchmark/qrels/test-core-pool.jsonl --ks 5,10
 ```
+
+Generation run juga menulis `evidence.jsonl` tanpa tracing. Artefak itu memuat
+chunk ID, doc ID, offset, skor, rank, snapshot, index, mode, dan state skipped
+untuk B0/B1.
 
 `materialize` menulis `test-core.jsonl`, `test-core-pool.jsonl`,
 `test-complex.jsonl`, dan `test-complex-pool.jsonl` secara lokal, ditambah lock
@@ -263,7 +269,7 @@ Execution identity disimpan di
 `artifacts/experiments/_runs/<execution_sha256>/`. Run lengkap yang identik
 dapat dipakai ulang oleh experiment lain tanpa menjalankan ulang model. Final
 execution membutuhkan lock yang sudah `locked`, `authorized`, working tree
-bersih, dan `--authorize-final <lock-sha256>`.
+bersih, dan `--authorize-final <authorization-id>`.
 
 ### Evaluasi generation
 
@@ -278,8 +284,14 @@ Prediksi model disimpan sebagai JSONL, satu baris per query:
 pokerag-eval generation \
   --qrels data/benchmark/qrels/test.jsonl \
   --predictions artifacts/runs/b3/predictions.jsonl \
+  --execution-sha256 <run-sha> \
   --judgments artifacts/runs/b3/judgments.jsonl
 ```
+
+Judgment harus membawa `execution_sha256` dan `prediction_sha256`. Judgment
+query-only lama hanya diterima dengan `--allow-legacy-judgments` dan dicatat
+sebagai legacy-bound. Prediction hash dihitung dari query, teks, status abstain,
+dan sitasi. Tanpa binding, judgment tidak dipakai.
 
 Metrik otomatis: `abstain_correct`, `false_confident`, `false_refusal`,
 `citation_precision`, `citation_recall`. Metrik dinilai: `supported_correct`,

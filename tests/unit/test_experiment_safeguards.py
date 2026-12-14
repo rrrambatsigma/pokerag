@@ -9,8 +9,21 @@ from pokerag.experiments.identity import build_execution_identity, find_executio
 from pokerag.experiments.spec import ConditionSpec, DatasetSpec, ExperimentSpec, expand
 from pokerag.eval.qrels import GoldDoc, GoldQuery, GoldSpan, write_gold
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def prepare_root(root: Path) -> None:
+    (root / "artifacts").mkdir(parents=True, exist_ok=True)
+    for name in ("configs", "artifacts/indexes", "artifacts/adapters"):
+        target = root / name
+        source = ROOT / name
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(source, target_is_directory=True)
+
 
 def make_spec(tmp_path: Path, *, id: str = "safe") -> ExperimentSpec:
+    prepare_root(tmp_path)
     queries = tmp_path / "queries.jsonl"
     qrels = tmp_path / "qrels.jsonl"
     write_jsonl(queries, [{"query_id": "q1", "text": "one"}])
@@ -38,15 +51,36 @@ def test_cli_dry_run_creates_no_experiment_artifacts(tmp_path: Path, capsys) -> 
 
 
 def _fake_generation_run(path: Path, identity: dict, query_ids: list[str]) -> None:
+    from pokerag.core.hashing import sha256_file
+
     path.mkdir(parents=True)
+    corpus = identity["effective_config"].get("corpus") or {}
     write_json(path / "manifest.json", {"qrels_sha256": identity["dataset"]["qrels"]["sha256"], "extra": {"effective": identity["effective_config"]}})
     write_jsonl(path / "predictions.jsonl", [{"query_id": query_id, "text": "x"} for query_id in query_ids])
     write_jsonl(path / "requests.jsonl", [{"query_id": query_id} for query_id in query_ids])
+    write_jsonl(path / "evidence.jsonl", [
+        {
+            "query_id": query_id,
+            "retrieval_status": "retrieved",
+            "snapshot": corpus.get("snapshot"),
+            "index_version": corpus.get("index_version"),
+            "final_evidence": [],
+        }
+        for query_id in query_ids
+    ])
+    artifacts = {
+        "manifest": "manifest.json",
+        "predictions": "predictions.jsonl",
+        "requests": "requests.jsonl",
+        "evidence": "evidence.jsonl",
+    }
     write_json(path / "run.json", {
         "status": "complete",
         "kind": "generation",
         "execution_sha256": identity["execution_sha256"],
         "execution_identity": identity,
+        "artifacts": artifacts,
+        "hashes": {key: sha256_file(path / filename) for key, filename in artifacts.items()},
     })
 
 
@@ -59,7 +93,9 @@ def test_completed_generation_validation_rejects_missing_prediction(tmp_path: Pa
     _fake_generation_run(path, identity, ["q1"])
     assert validate_completed_run(path) == []
     write_jsonl(path / "predictions.jsonl", [])
-    assert any("jumlah predictions" in problem for problem in validate_completed_run(path))
+    problems = validate_completed_run(path)
+    assert problems
+    assert any("predictions" in problem or "hash" in problem for problem in problems)
 
 
 def test_corrupt_run_is_not_reused(tmp_path: Path) -> None:
@@ -72,3 +108,73 @@ def test_corrupt_run_is_not_reused(tmp_path: Path) -> None:
     write_json(path / "manifest.json", {})
     assert find_execution(tmp_path, identity["execution_sha256"]) is None
     assert path.is_dir()
+
+
+def test_retrieval_metadata_alone_cannot_complete_run(tmp_path: Path) -> None:
+    from pokerag.core.hashing import sha256_file
+    from pokerag.experiments.identity import build_execution_identity
+
+    spec = make_spec(tmp_path)
+    plan = expand(spec)[0]
+    identity = build_execution_identity(spec, plan, root=tmp_path)
+    path = run_dir(tmp_path, identity["execution_sha256"])
+    path.mkdir(parents=True)
+    write_json(path / "manifest.json", {"effective_config": identity["effective_config"]})
+    write_json(path / "retrieval.json", {"meta": {"query_ids": ["q1"], "evaluator": "gold"}})
+    write_jsonl(path / "per_query.jsonl", [])
+    artifacts = {"manifest": "manifest.json", "retrieval": "retrieval.json", "per_query": "per_query.jsonl"}
+    write_json(path / "run.json", {
+        "status": "complete",
+        "kind": "retrieval",
+        "execution_sha256": identity["execution_sha256"],
+        "execution_identity": identity,
+        "artifacts": artifacts,
+        "hashes": {key: sha256_file(path / filename) for key, filename in artifacts.items()},
+    })
+    problems = validate_completed_run(path)
+    assert problems
+    assert any("per_query" in problem or "usable" in problem for problem in problems)
+
+
+def test_modified_request_artifact_invalidates_completed_run(tmp_path: Path) -> None:
+    spec = make_spec(tmp_path)
+    spec.kind = "generation"
+    plan = expand(spec)[0]
+    identity = build_execution_identity(spec, plan, root=tmp_path)
+    path = run_dir(tmp_path, identity["execution_sha256"])
+    _fake_generation_run(path, identity, ["q1"])
+    assert validate_completed_run(path) == []
+    (path / "requests.jsonl").write_text('{"query_id":"q1","latency_ms":999}\n', encoding="utf-8")
+    assert any("hash" in problem for problem in validate_completed_run(path))
+
+
+def test_manifest_effective_config_must_match_identity(tmp_path: Path) -> None:
+    import json
+    from pokerag.core.hashing import sha256_file
+    from pokerag.experiments.identity import build_execution_identity
+
+    spec = make_spec(tmp_path)
+    spec.kind = "generation"
+    plan = expand(spec)[0]
+    identity = build_execution_identity(spec, plan, root=tmp_path)
+    path = run_dir(tmp_path, identity["execution_sha256"])
+    _fake_generation_run(path, identity, ["q1"])
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+    manifest["extra"]["effective"] = {"bad": True}
+    write_json(path / "manifest.json", manifest)
+    sidecar = json.loads((path / "run.json").read_text(encoding="utf-8"))
+    sidecar["hashes"]["manifest"] = sha256_file(path / "manifest.json")
+    write_json(path / "run.json", sidecar)
+    assert any("effective config" in problem for problem in validate_completed_run(path))
+
+
+def test_previous_experiment_result_is_archived(tmp_path: Path) -> None:
+    from pokerag.experiments.runner import _preserve
+    path = tmp_path / "result.json"
+    path.write_text('{"old": true}\n', encoding="utf-8")
+    _preserve(path)
+    history = list((tmp_path / "history").glob("result-*.json"))
+    assert len(history) == 1
+    assert history[0].read_text(encoding="utf-8") == '{"old": true}\n'
+    _preserve(path)
+    assert len(list((tmp_path / "history").glob("result-*.json"))) == 1

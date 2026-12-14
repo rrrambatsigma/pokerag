@@ -10,7 +10,10 @@ from pokerag.bench.manifest import git_state
 from pokerag.core.hashing import sha256_file, sha256_json
 from pokerag.core.jsonl import read_json, read_jsonl
 from pokerag.eval.qrels import load_gold
+from pokerag.experiments.adapters import adapter_readiness
+from pokerag.experiments.guard import is_locked, locked_dataset_report
 from pokerag.experiments.identity import (
+    resolve,
     build_execution_identity,
     experiment_identity,
     find_execution,
@@ -28,8 +31,8 @@ def _qrels_kind(path: Path) -> str:
 
 
 def _dataset_checks(spec: ExperimentSpec, root: Path) -> dict:
-    queries = Path(spec.dataset.queries)
-    qrels = Path(spec.dataset.qrels)
+    queries = resolve(root, spec.dataset.queries)
+    qrels = resolve(root, spec.dataset.qrels)
     problems: list[str] = []
     if not queries.is_file():
         problems.append(f"queries tidak ada: {queries}")
@@ -43,6 +46,13 @@ def _dataset_checks(spec: ExperimentSpec, root: Path) -> dict:
     kind = _qrels_kind(qrels)
     qrel_ids: list[str] = []
     answerable = unanswerable = skipped = gold_docs = gold_spans = 0
+    pool_info = None
+    if spec.dataset.pool_qrels:
+        pool = resolve(root, spec.dataset.pool_qrels)
+        if not pool.is_file():
+            problems.append(f"pool qrels tidak ada: {pool}")
+        else:
+            pool_info = {"path": str(pool), "sha256": sha256_file(pool)}
     if kind == "gold":
         golds = load_gold(qrels)
         qrel_ids = [gold.query_id for gold in golds]
@@ -64,7 +74,7 @@ def _dataset_checks(spec: ExperimentSpec, root: Path) -> dict:
             problems.append("urutan atau isi query_id qrels legacy tidak cocok dengan queries")
         answerable = unanswerable = skipped = gold_docs = gold_spans = None
     if spec.dataset.lock:
-        lock = Path(spec.dataset.lock)
+        lock = resolve(root, spec.dataset.lock)
         if not lock.is_file():
             problems.append(f"lock tidak ada: {lock}")
         else:
@@ -90,6 +100,7 @@ def _dataset_checks(spec: ExperimentSpec, root: Path) -> dict:
         "gold_spans": gold_spans,
         "queries_sha256": sha256_file(queries),
         "qrels_sha256": sha256_file(qrels),
+        "pool_qrels": pool_info,
     }
 
 
@@ -99,6 +110,7 @@ def preflight(
     root: str | Path = ".",
     stage: str | None = None,
     include_provisional: bool = False,
+    authorization_tokens: list[str] | None = None,
 ) -> dict:
     root = Path(root).resolve()
     stage = stage or spec.stage
@@ -106,17 +118,16 @@ def preflight(
     dataset = _dataset_checks(spec, root)
     code_sha, code_dirty = git_state(root)
     lock = None
-    if spec.dataset.lock and Path(spec.dataset.lock).is_file():
-        lock = read_json(Path(spec.dataset.lock))
-    if stage == "final":
-        if not lock:
-            dataset["problems"].append("final membutuhkan lock manifest")
-        else:
-            if lock.get("status") != "locked" or not lock.get("authorized"):
-                dataset["problems"].append("lock belum locked/authorized")
-        if code_dirty:
-            dataset["problems"].append("final membutuhkan working tree bersih")
-        dataset["ok"] = not dataset["problems"]
+    lock_path = resolve(root, spec.dataset.lock) if spec.dataset.lock else None
+    if lock_path and lock_path.is_file():
+        lock = read_json(lock_path)
+    if stage == "final" and not spec.dataset.lock:
+        dataset["problems"].append("final membutuhkan lock manifest")
+    if is_locked(spec) and not spec.dataset.lock:
+        dataset["problems"].append("locked dataset tanpa lock path")
+    if is_locked(spec) and stage != "final":
+        dataset["problems"].append("locked test hanya boleh dieksekusi pada stage final")
+    dataset["ok"] = not dataset["problems"]
 
     entries: list[dict] = []
     ready = 0
@@ -130,9 +141,32 @@ def preflight(
             reasons.append(plan.reason or "condition provisional")
         execution_sha = None
         identity_error = None
+        guard = None
+        adapter = None
         try:
+            adapter = adapter_readiness(
+                root,
+                ladder_path=plan.overrides.get("ladder", "configs/ladder.yaml"),
+                variant=plan.variant,
+                seed=int(plan.seed if plan.seed is not None else spec.seeds[0]),
+            )
+            if adapter.get("required") and not adapter.get("ok"):
+                reasons.extend(adapter.get("problems") or ["adapter belum siap"])
             identity = build_execution_identity(spec, plan, root=root)
             execution_sha = identity["execution_sha256"]
+            guard = locked_dataset_report(
+                spec,
+                root=root,
+                stage=stage,
+                authorization_tokens=authorization_tokens,
+                effective_config=identity.get("effective_config"),
+                protocol=plan.protocol,
+            )
+            if not guard["ok"]:
+                reasons.extend(guard["problems"])
+                if guard["locked"]:
+                    dataset["problems"].extend(guard["problems"])
+                    dataset["ok"] = False
         except Exception as error:  # preflight reports, it does not hide
             identity_error = str(error)
             reasons.append(identity_error)
@@ -148,10 +182,13 @@ def preflight(
                 "execution_sha256": execution_sha,
                 "execution_dir": str(run_dir(root, execution_sha)) if execution_sha else None,
                 "reuse_path": str(reuse) if reuse else None,
+                "guard": guard,
+                "adapter": adapter,
                 "ready": status == "active" and not reasons,
                 "reasons": reasons,
             }
         )
+    dataset["problems"] = list(dict.fromkeys(dataset["problems"]))
     return {
         "format": "pokerag-experiment-preflight-v1",
         "experiment_id": spec.id,
@@ -164,9 +201,17 @@ def preflight(
         "lock": {
             "path": spec.dataset.lock,
             "status": lock.get("status") if lock else None,
-            "authorized": lock.get("authorized") if lock else None,
+            "authorized": bool(lock and lock.get("authorized")),
         },
         "matrix": entries,
+        "sft_v2_review": next(
+            (
+                entry["adapter"]["sft_v2_review"]
+                for entry in entries
+                if entry.get("adapter") and entry["adapter"].get("required")
+            ),
+            None,
+        ),
         "summary": {
             "runs": len(entries),
             "ready": ready,

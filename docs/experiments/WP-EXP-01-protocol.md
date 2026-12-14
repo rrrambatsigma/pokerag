@@ -136,7 +136,7 @@ pokerag-experiment evaluate artifacts/experiments/a2-retrieval-dev-v1
 pokerag-experiment aggregate artifacts/experiments/a2-retrieval-dev-v1
 ```
 
-Final execution requires `--authorize-final <lock-sha256>` after the lock is
+Final execution requires `--authorize-final <authorization-id>` after the lock is
 marked locked and authorized.
 
 ## Gates
@@ -198,16 +198,103 @@ plumbing outputs only and are not scored as an A3 result.
 ## Baseline reuse
 
 The canonical B4 execution identity is identical in the ladder, A3 control, A4
-control, and A6 adaptive condition for each seed:
+control, and A6 adaptive condition for each seed. `preflight` prints the current
+execution SHA for each condition; the value depends on code SHA, dirty state,
+lock hash, and effective configuration, so it must be read from the current
+checkout rather than copied into a document.
 
-| Seed | Execution SHA prefix | Referenced by |
-|---|---|---|
-| 7 | `52d1f932bbca` | ladder, A3 verifier-on, A4 B4, A6 adaptive |
-| 17 | `18d2059f66eb` | ladder, A3 verifier-on, A4 B4, A6 adaptive |
-| 27 | `dcf129649371` | ladder, A3 verifier-on, A4 B4, A6 adaptive |
+B5 seed 7 has a separate identity but is provisional because adapters 17/27 and
+licensing are missing. A3 verifier-off, A6 fixed, A7 budgets, and A2 conditions
+have distinct execution identities. Across the current specs, 82 matrix rows
+produce 66 unique execution identities, 61 of which are active; the remaining
+identities are provisional or blocked.
 
-B5 seed 7 has a separate identity, `b4cc6bcdf44d`, but it is provisional because
-adapters 17/27 and licensing are missing. A3 verifier-off, A6 fixed, A7 budgets,
-and A2 conditions have distinct execution identities. Across the current specs,
-59 matrix rows produce 41 unique active execution identities; 18 B5 rows and
-other provisional conditions are not runnable.
+## Retrieval rescoring and A2 parity
+
+A2 now uses identical pre-reranking candidate lists for `hybrid` and
+`hybrid+reranker`. Source depth is 20, candidate depth is 20, and final
+evaluation cutoffs are 5 and 10. The cutoffs are not the same thing as the
+generation evidence budget.
+
+Retrieval runs persist `top_hits` with chunk ID, document ID, offsets, score,
+rank, and source. `pokerag-experiment rescore` can score those stored rankings
+against `test-core.jsonl` and `test-core-pool.jsonl` without calling the
+retriever again. Evaluation identity includes the run execution hash, qrels
+hash, metric version, and cutoffs.
+
+## Judgment binding
+
+Human judgments must carry `execution_sha256` and `prediction_sha256`.
+`prediction_sha256` is computed from query ID, answer text, abstention state,
+and citations. A query-only legacy judgment is rejected unless
+`--allow-legacy-judgments` is explicit, and it is reported as legacy-bound.
+Correctness and supportedness are reported individually and require judgment.
+Verifier acceptance, citation overlap, and the existence of a reference draft
+are not independent correctness or faithfulness judgments.
+
+The materialized Complex dataset has its own locked ladder spec,
+`configs/experiments/ladder-complex.yaml`. It is unauthorized and has not been
+run.
+
+## Finalization corrections
+
+The finalization patch adds:
+
+- Locked authorization in `run_experiment` and `preflight`, not only in the CLI.
+- A hard stage check: a locked dataset cannot be downgraded to dev, pilot, or smoke.
+- Authorization bound to exact dataset paths, qrels/query hashes, snapshot,
+  index versions, protocol, and clean code revision.
+- Actual artifact hashes and artifact filenames in `run.json`.
+- Validation of predictions, requests, evidence, trace, effective config, and
+  retrieval eligibility before reuse and before evaluation.
+- `evidence.jsonl` for every generation run, trace disabled by default.
+- Stored `top_hits` in retrieval per-query results for rescoring.
+- `pokerag-experiment rescore` for pool-only versus augmented qrels.
+- Judgment binding to execution SHA, query ID, and prediction content hash.
+- Cost metrics from manifest summaries and request records in evaluation and
+  aggregation.
+- Aggregate status for blocked, skipped, failed, and incomplete conditions.
+- Complex ladder spec, locked and unauthorized.
+- Adapter readiness checks for metadata, weights, base revision, seed, training
+  dataset hashes, and approval.
+
+`A5 tools-off` remains provisional because `tools=false` currently removes the
+agentic wrapper and temporal checker. `B5` and `A4` remain provisional because
+only the seed-7 pilot adapter exists, SFT v2 review export is absent, and
+licensing approval is pending.
+
+No final authorization file exists. No locked test query was executed.
+
+## Locked authorization
+
+Authorizations live in a separate file next to the lock:
+
+```text
+data/benchmark/qrels/test.lock.json
+data/benchmark/qrels/test.authorization.json
+```
+
+The authorization file records `lock_sha256`, dataset paths and hashes,
+snapshot, index versions, protocol, code SHA, approver, timestamp, and an
+`authorization_id`. The CLI token is the `authorization_id`, not an arbitrary
+file hash. No authorization file exists in this work package, so every locked
+spec is blocked even if its stage is downgraded.
+
+## Execution versus evaluation identity
+
+Execution identity covers code, environment, stage, dataset, qrels, snapshot,
+index, effective model/retrieval/generation configuration, prompts, adapter,
+seed, trace mode, and execution protocol.
+
+Evaluation identity covers the run execution hash, qrels hash, judgment hash,
+metric version, and cutoffs. The same predictions may be scored against
+pool-only and augmented qrels without rerunning retrieval. `pokerag-experiment
+rescore` reads stored ranked hits for this purpose.
+
+## Evidence artifact
+
+Every generation run writes `evidence.jsonl` even when tracing is disabled. It
+records final evidence chunk IDs, document IDs, offsets, scores, ranks, snapshot,
+index identity, retrieval mode, explicit skipped state for B0/B1, context
+characters, and total model input tokens. It does not duplicate passage text.
+The artifact is hashed in `run.json` and validated before reuse or evaluation.

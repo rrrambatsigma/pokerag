@@ -78,3 +78,31 @@ def test_unanswerable_is_excluded_not_zero() -> None:
     assert result["usable"] == 1
     assert result["unanswerable"] == 1
     assert result["modes"]["dense"]["summary"]["doc_recall@5"] == 1.0
+
+
+def test_hybrid_and_hybrid_rerank_receive_same_candidate_depth() -> None:
+    class Recorder:
+        def __init__(self):
+            self.depths = []
+            self.hits = [
+                hit(index + 1, "d1", 0, 10, chunk_id=f"c{index}")
+                for index in range(20)
+            ]
+
+        def search(self, query: str, mode: str, top_k: int):
+            self.depths.append(top_k)
+            return self.hits[:top_k]
+
+    rerank_inputs = []
+
+    def rerank(query, hits, top_k):
+        rerank_inputs.append([item.chunk_id for item in hits])
+        return list(hits)[:top_k]
+
+    plain = Recorder()
+    reranked = Recorder()
+    evaluate_gold(plain, [gold()], modes=["hybrid"], ks=[5, 10], candidate_k=20)
+    evaluate_gold(reranked, [gold()], modes=["hybrid"], ks=[5, 10], candidate_k=20, rerank=rerank, rerank_candidates=20)
+    assert plain.depths == [20]
+    assert reranked.depths == [20]
+    assert rerank_inputs[0] == [item.chunk_id for item in plain.hits]

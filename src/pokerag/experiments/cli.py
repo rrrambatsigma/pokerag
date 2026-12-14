@@ -7,11 +7,11 @@ import json
 import sys
 from pathlib import Path
 
-from pokerag.core.hashing import sha256_file
 from pokerag.core.jsonl import read_json
 from pokerag.experiments.aggregate import aggregate
 from pokerag.experiments.evaluate import evaluate_experiment
 from pokerag.experiments.preflight import preflight
+from pokerag.experiments.rescore import rescore
 from pokerag.experiments.runner import run_experiment
 from pokerag.experiments.spec import load_spec
 
@@ -31,6 +31,7 @@ def cmd_preflight(args) -> int:
         root=args.root,
         stage=_stage(args),
         include_provisional=args.include_provisional,
+        authorization_tokens=args.authorize_final,
     )
     _print(report)
     return 0 if report["ok"] else 2
@@ -45,24 +46,26 @@ def cmd_run(args) -> int:
             root=args.root,
             stage=stage,
             include_provisional=args.include_provisional,
+            authorization_tokens=args.authorize_final,
         )
         _print(report)
         return 0 if report["ok"] else 2
     if stage == "final":
         if not args.authorize_final:
-            print("final membutuhkan --authorize-final <lock-sha256>", file=sys.stderr)
+            print("final membutuhkan --authorize-final <authorization-id>", file=sys.stderr)
             return 2
-        lock = Path(spec.dataset.lock or "")
-        if not lock.is_file() or sha256_file(lock) != args.authorize_final:
-            print("token otorisasi final tidak cocok dengan lock manifest", file=sys.stderr)
-            return 2
-    result = run_experiment(
-        spec,
-        root=args.root,
-        stage=stage,
-        include_provisional=args.include_provisional,
-        fail_fast=args.fail_fast,
-    )
+    try:
+        result = run_experiment(
+            spec,
+            root=args.root,
+            stage=stage,
+            include_provisional=args.include_provisional,
+            fail_fast=args.fail_fast,
+            authorization_tokens=args.authorize_final,
+        )
+    except (PermissionError, RuntimeError, ValueError) as error:
+        print(str(error), file=sys.stderr)
+        return 2
     _print(result)
     return 0
 
@@ -73,6 +76,7 @@ def cmd_evaluate(args) -> int:
             args.experiment_dir,
             judgments_path=args.judgments,
             qrels_path=args.qrels,
+            allow_legacy_judgments=args.allow_legacy_judgments,
         )
     )
     return 0
@@ -80,6 +84,20 @@ def cmd_evaluate(args) -> int:
 
 def cmd_aggregate(args) -> int:
     _print(aggregate(args.experiment_dir))
+    return 0
+
+
+def cmd_rescore(args) -> int:
+    result = rescore(
+        args.run,
+        qrels=args.qrels,
+        ks=[int(value) for value in args.ks.split(",") if value.strip()],
+        output=args.output,
+    )
+    print(f"usable={result['result']['usable']} skipped={result['result']['skipped']}")
+    print(f"evaluation_sha256={result['evaluation_sha256']}")
+    if args.output:
+        print(f"json: {args.output}")
     return 0
 
 
@@ -103,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     pre.add_argument("spec")
     pre.add_argument("--stage", choices=("smoke", "dev", "pilot", "final"), default=None)
     pre.add_argument("--include-provisional", action="store_true")
+    pre.add_argument("--authorize-final", action="append", default=None)
     pre.set_defaults(func=cmd_preflight)
 
     run = sub.add_parser("run")
@@ -111,13 +130,14 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--include-provisional", action="store_true")
     run.add_argument("--dry-run", action="store_true")
     run.add_argument("--fail-fast", action="store_true")
-    run.add_argument("--authorize-final", default=None)
+    run.add_argument("--authorize-final", action="append", default=None)
     run.set_defaults(func=cmd_run)
 
     evaluate = sub.add_parser("evaluate")
     evaluate.add_argument("experiment_dir")
     evaluate.add_argument("--judgments", default=None)
     evaluate.add_argument("--qrels", default=None, help="score the same predictions against another qrels")
+    evaluate.add_argument("--allow-legacy-judgments", action="store_true")
     evaluate.set_defaults(func=cmd_evaluate)
 
     agg = sub.add_parser("aggregate")
@@ -127,6 +147,13 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status")
     status.add_argument("experiment_dir")
     status.set_defaults(func=cmd_status)
+
+    rescore_parser = sub.add_parser("rescore", help="score stored rankings against another qrels")
+    rescore_parser.add_argument("--run", required=True)
+    rescore_parser.add_argument("--qrels", required=True)
+    rescore_parser.add_argument("--ks", default="5,10")
+    rescore_parser.add_argument("--output", default=None)
+    rescore_parser.set_defaults(func=cmd_rescore)
 
     args = parser.parse_args(argv)
     return args.func(args)

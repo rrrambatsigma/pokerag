@@ -1,0 +1,27 @@
+id: ladder-complex-v1
+title: Official B0-B6 ladder on the locked Complex benchmark
+kind: generation
+stage: final
+dataset:
+  name: complex
+  dataset: complex
+  split: test_locked
+  queries: ../pokerag-annotator/data/complex-queries.csv
+  qrels: data/benchmark/qrels/test-complex.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: B0, variant: B0, protocol: ladder_generation_v1}
+  - {id: B1, variant: B1, protocol: ladder_generation_v1}
+  - {id: B2, variant: B2, protocol: ladder_generation_v1}
+  - {id: B3, variant: B3, protocol: ladder_generation_v1}
+  - {id: B4, variant: B4, protocol: ladder_generation_v1}
+  - id: B5
+    variant: B5
+    protocol: ladder_generation_v1
+    status: provisional
+    reason: adapter r17/r27 dan persetujuan lisensi B5 belum tersedia
+  - {id: B6, variant: B6, protocol: ladder_generation_v1}
+seeds: [7, 17, 27]
+trace: "off"

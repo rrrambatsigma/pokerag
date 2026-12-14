@@ -23,6 +23,8 @@ from pokerag.eval.qrels import GoldQuery
 
 METRIC_VERSION = "v2"
 METRICS = (
+    "correct",
+    "supported",
     "abstain_correct",
     "false_confident",
     "false_refusal",
@@ -55,6 +57,29 @@ class Judgment:
     query_id: str
     correct: bool | None = None
     supported: bool | None = None
+    execution_sha256: str | None = None
+    prediction_sha256: str | None = None
+
+
+def prediction_content_sha256(prediction: Prediction) -> str:
+    from pokerag.core.hashing import sha256_json
+
+    return sha256_json(
+        {
+            "query_id": prediction.query_id,
+            "text": prediction.text,
+            "abstained": prediction.abstained,
+            "citations": [
+                {
+                    "chunk_id": citation.chunk_id,
+                    "doc_id": citation.doc_id,
+                    "char_start": citation.char_start,
+                    "char_end": citation.char_end,
+                }
+                for citation in prediction.citations
+            ],
+        }
+    )
 
 
 def _citation_matches(gold: GoldQuery, citation: PredictionCitation) -> bool:
@@ -77,6 +102,8 @@ def score_generation(
     if not gold.answerable:
         answered = not prediction.abstained
         scores: dict[str, float | None] = {
+            "correct": None,
+            "supported": None,
             "abstain_correct": 0.0 if answered else 1.0,
             "false_confident": 1.0 if answered else 0.0,
             "false_refusal": None,
@@ -93,6 +120,14 @@ def score_generation(
         return scores
 
     scores = {
+        "correct": (
+            1.0 if judgment is not None and judgment.correct is True else 0.0
+            if judgment is not None and judgment.correct is False else None
+        ),
+        "supported": (
+            1.0 if judgment is not None and judgment.supported is True else 0.0
+            if judgment is not None and judgment.supported is False else None
+        ),
         "abstain_correct": None,
         "false_confident": None,
         "false_refusal": 1.0 if prediction.abstained else 0.0,
@@ -139,18 +174,54 @@ def evaluate_generation(
     golds: Sequence[GoldQuery],
     predictions: Sequence[Prediction],
     judgments: Sequence[Judgment] | None = None,
+    *,
+    execution_sha256: str | None = None,
+    allow_legacy_judgments: bool = False,
 ) -> dict:
-    """Aggregate generation metrics overall, per slice, and per note."""
+    """Aggregate generation metrics overall, per slice, and per note.
+
+    Judgments are keyed by execution hash, query id and prediction content hash.
+    Query-only legacy judgments are accepted only when explicitly requested and
+    are reported as legacy-bound.
+    """
     by_query = {prediction.query_id: prediction for prediction in predictions}
-    judged = {judgment.query_id: judgment for judgment in judgments or ()}
+    exact: dict[tuple[str, str, str], Judgment] = {}
+    legacy: dict[str, Judgment] = {}
+    duplicates = 0
+    unbound = 0
+    for judgment in judgments or ():
+        if judgment.execution_sha256 and judgment.prediction_sha256:
+            key = (judgment.query_id, judgment.execution_sha256, judgment.prediction_sha256)
+            if key in exact:
+                duplicates += 1
+                continue
+            exact[key] = judgment
+        elif not judgment.execution_sha256 and not judgment.prediction_sha256:
+            if judgment.query_id in legacy:
+                duplicates += 1
+                continue
+            legacy[judgment.query_id] = judgment
+        else:
+            unbound += 1
 
     rows: list[dict] = []
     missing = 0
+    used_judgments: set[int] = set()
+    legacy_used = 0
     for gold in golds:
         prediction = by_query.get(gold.query_id)
         if prediction is None:
             missing += 1
             continue
+        pred_hash = prediction_content_sha256(prediction)
+        judgment = None
+        if execution_sha256:
+            judgment = exact.get((gold.query_id, execution_sha256, pred_hash))
+        if judgment is None and allow_legacy_judgments and gold.query_id in legacy:
+            judgment = legacy[gold.query_id]
+            legacy_used += 1
+        if judgment is not None:
+            used_judgments.add(id(judgment))
         rows.append(
             {
                 "query_id": gold.query_id,
@@ -158,9 +229,12 @@ def evaluate_generation(
                 "note": gold.note,
                 "answerable": gold.answerable,
                 "abstained": prediction.abstained,
-                "scores": score_generation(gold, prediction, judged.get(gold.query_id)),
+                "prediction_sha256": pred_hash,
+                "judgment_bound": judgment is not None,
+                "scores": score_generation(gold, prediction, judgment),
             }
         )
+    unbound += sum(1 for judgment in (judgments or ()) if id(judgment) not in used_judgments and judgment.execution_sha256 and judgment.prediction_sha256)
 
     by_slice: dict[str, dict] = {}
     for slice_name in sorted({row["slice"] for row in rows}):
@@ -182,6 +256,7 @@ def evaluate_generation(
 
     answerable = [row for row in rows if row["answerable"]]
     answered = [row for row in answerable if not row["abstained"]]
+    answerable_judged = [row for row in answerable if row["judgment_bound"]]
     return {
         "metric_version": METRIC_VERSION,
         "queries": len(golds),
@@ -190,7 +265,24 @@ def evaluate_generation(
         "answerable": len(answerable),
         "answered_answerable": len(answered),
         "answer_coverage": (len(answered) / len(answerable)) if answerable else None,
-        "judged": sum(1 for gold in golds if gold.query_id in judged),
+        "judged": sum(1 for row in rows if row["judgment_bound"]),
+        "answerable_judged": len(answerable_judged),
+        "judgment_coverage": (len(answerable_judged) / len(answerable)) if answerable else None,
+        "metric_denominators": {
+            "correct": len(answerable_judged),
+            "supported": len(answerable_judged),
+            "answer_coverage": len(answerable),
+            "citation_precision": len(answered),
+            "citation_recall": len(answered),
+        },
+        "legacy_judgments": legacy_used,
+        "unbound_judgments": unbound,
+        "duplicate_judgments": duplicates,
+        "judgment_binding": (
+            "legacy+execution" if legacy_used and execution_sha256
+            else "execution+prediction" if execution_sha256
+            else "unbound"
+        ),
         "unanswerable": sum(1 for gold in golds if not gold.answerable),
         "metrics": _summary(rows),
         "by_slice": by_slice,
@@ -201,6 +293,8 @@ def evaluate_generation(
                 "slice": row["slice"],
                 "note": row["note"],
                 "abstained": row["abstained"],
+                "prediction_sha256": row["prediction_sha256"],
+                "judgment_bound": row["judgment_bound"],
                 "scores": row["scores"],
             }
             for row in rows

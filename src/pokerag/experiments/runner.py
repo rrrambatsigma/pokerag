@@ -13,6 +13,8 @@ from pokerag.core.hashing import sha256_file, sha256_json
 from pokerag.core.jsonl import read_json, write_json, write_jsonl as write_jsonl_rows
 from pokerag.eval.metrics import evaluate_gold
 from pokerag.eval.qrels import load_gold, load_queries
+from pokerag.experiments.guard import is_locked
+from pokerag.experiments.identity import resolve
 from pokerag.experiments.identity import (
     build_execution_identity,
     experiment_identity,
@@ -35,6 +37,17 @@ def _experiment_dir(root: Path, spec: ExperimentSpec) -> Path:
     return root / spec.output_root / spec.id
 
 
+def _preserve(path: Path) -> None:
+    if not path.is_file():
+        return
+    digest = sha256_file(path)[:12]
+    history = path.parent / "history"
+    history.mkdir(parents=True, exist_ok=True)
+    target = history / f"{path.stem}-{digest}{path.suffix}"
+    if not target.exists():
+        shutil.copy2(path, target)
+
+
 def _write_sidecar(path: Path, identity: dict, kind: str, artifacts: dict, status: str = "complete") -> None:
     write_json(
         path / "run.json",
@@ -46,17 +59,17 @@ def _write_sidecar(path: Path, identity: dict, kind: str, artifacts: dict, statu
             "execution_identity": identity,
             "artifacts": artifacts,
             "hashes": {
-                name: sha256_file(path / name)
-                for name in artifacts
-                if (path / name).is_file()
+                name: sha256_file(path / filename)
+                for name, filename in artifacts.items()
+                if (path / filename).is_file()
             },
         },
     )
 
 
 def _run_variant(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path) -> Path:
-    ladder_path = Path(plan.overrides.get("ladder", "configs/ladder.yaml"))
-    retrieval_path = Path(plan.overrides.get("retrieval_config", "configs/retrieval.v2.yaml"))
+    ladder_path = resolve(root, plan.overrides.get("ladder", "configs/ladder.yaml"))
+    retrieval_path = resolve(root, plan.overrides.get("retrieval_config", "configs/retrieval.v2.yaml"))
     ladder = load_ladder(ladder_path)
     if plan.seed not in ladder.sampling.seeds:
         raise ValueError(f"seed {plan.seed} tidak ada di ladder {ladder.sampling.seeds}")
@@ -69,7 +82,7 @@ def _run_variant(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path
         returned = run_variant(
             ladder_path=ladder_path,
             variant_name=plan.variant,
-            queries_path=Path(spec.dataset.queries),
+            queries_path=resolve(root, spec.dataset.queries),
             run_index=run_index,
             limit=plan.limit,
             out_root=staging,
@@ -83,6 +96,7 @@ def _run_variant(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path
             sufficiency_threshold=plan.overrides.get("sufficiency_threshold"),
             load_in_4bit=bool(plan.overrides.get("load_in_4bit", False)),
             reranker_device=plan.overrides.get("reranker_device"),
+            device=plan.overrides.get("device"),
             trace_enabled=plan.trace_enabled,
             strategy=plan.overrides.get("strategy"),
             top_k=plan.overrides.get("top_k"),
@@ -100,6 +114,7 @@ def _run_variant(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path
             "manifest": "manifest.json",
             "predictions": "predictions.jsonl",
             "requests": "requests.jsonl",
+            "evidence": "evidence.jsonl",
         }
         if (final / "traces.jsonl").is_file():
             artifacts["traces"] = "traces.jsonl"
@@ -111,18 +126,17 @@ def _run_variant(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path
 
 
 def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path) -> Path:
-    retrieval_path = Path(plan.overrides.get("retrieval_config", "configs/retrieval.v2.yaml"))
+    retrieval_path = resolve(root, plan.overrides.get("retrieval_config", "configs/retrieval.v2.yaml"))
     cfg = load_retrieval_config(retrieval_path)
     strategy = str(plan.overrides.get("strategy") or cfg.strategy)
     mode = str(plan.overrides.get("mode") or "hybrid")
-    top_k = int(plan.overrides.get("top_k") or cfg.top_k)
     candidate_k = int(plan.overrides.get("candidate_k") or cfg.top_dense)
     ks = [int(value) for value in plan.overrides.get("ks", [5, 10])]
     rerank_enabled = bool(plan.overrides.get("rerank", False))
     reranker = None
     reranker_info = None
     if rerank_enabled:
-        ladder = load_ladder(Path(plan.overrides.get("ladder", "configs/ladder.yaml")))
+        ladder = load_ladder(resolve(root, plan.overrides.get("ladder", "configs/ladder.yaml")))
         if ladder.reranker is None:
             raise ValueError("rerank diminta tetapi ladder tidak punya reranker")
         device = str(plan.overrides.get("reranker_device") or "cpu")
@@ -133,10 +147,11 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
             "device": device,
         }
 
-    first = next(iter(Path(spec.dataset.qrels).read_text(encoding="utf-8").splitlines()), "")
+    qrels_path = resolve(root, spec.dataset.qrels)
+    first = next(iter(qrels_path.read_text(encoding="utf-8").splitlines()), "")
     is_gold = '"gold"' in first
     if is_gold:
-        golds = load_gold(Path(spec.dataset.qrels))
+        golds = sorted(load_gold(qrels_path), key=lambda gold: gold.query_id)
         if plan.limit is not None:
             golds = golds[: plan.limit]
         with Retriever(cfg, strategy=strategy) as retriever:
@@ -151,7 +166,7 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
             )
             index_version = retriever.index_version
     else:
-        qrels = load_qrels(Path(spec.dataset.qrels))
+        qrels = sorted(load_qrels(qrels_path), key=lambda qrel: qrel.query_id)
         if plan.limit is not None:
             qrels = qrels[: plan.limit]
         with Retriever(cfg, strategy=strategy) as retriever:
@@ -162,6 +177,7 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
                 ks=ks,
                 rerank=reranker.rerank if reranker is not None else None,
                 rerank_candidates=candidate_k,
+                top_k=candidate_k,
             )
             index_version = retriever.index_version
     result["meta"] = {
@@ -169,7 +185,6 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
         "qrels": spec.dataset.qrels,
         "strategy": strategy,
         "mode": mode,
-        "top_k": top_k,
         "candidate_k": candidate_k,
         "ks": ks,
         "rerank": reranker_info,
@@ -178,20 +193,38 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
         "split": spec.dataset.split,
         "execution_sha256": identity["execution_sha256"],
         "query_ids": identity.get("dataset", {}).get("query_ids", []),
+        "evaluator": "gold" if is_gold else "legacy",
     }
     final = run_dir(root, identity["execution_sha256"])
     if final.exists():
         raise FileExistsError(f"execution dir sudah ada: {final}")
     final.parent.mkdir(parents=True, exist_ok=True)
     final.mkdir(parents=True)
-    write_json(final / "manifest.json", {"format": "pokerag-retrieval-run-v1", **result["meta"], "identity": identity})
+    write_json(
+        final / "manifest.json",
+        {
+            "format": "pokerag-retrieval-run-v1",
+            **result["meta"],
+            "identity": identity,
+            "effective_config": identity.get("effective_config"),
+        },
+    )
     write_json(final / "retrieval.json", result)
     per_query = []
     for mode_name, payload in result.get("modes", {}).items():
         for row in payload.get("per_query", []):
             per_query.append({"mode": mode_name, **row})
     write_jsonl_rows(final / "per_query.jsonl", per_query)
-    _write_sidecar(final, identity, "retrieval", {"manifest": "manifest.json", "retrieval": "retrieval.json", "per_query": "per_query.jsonl"})
+    _write_sidecar(
+        final,
+        identity,
+        "retrieval",
+        {
+            "manifest": "manifest.json",
+            "retrieval": "retrieval.json",
+            "per_query": "per_query.jsonl",
+        },
+    )
     return final
 
 
@@ -202,14 +235,30 @@ def run_experiment(
     stage: str | None = None,
     include_provisional: bool = False,
     fail_fast: bool = False,
+    authorization_tokens: list[str] | None = None,
 ) -> dict:
     root = Path(root).resolve()
     stage = stage or spec.stage
-    report = preflight(spec, root=root, stage=stage, include_provisional=include_provisional)
-    if stage == "final" and (not report["dataset"]["ok"] or not report["ok"]):
+    report = preflight(
+        spec,
+        root=root,
+        stage=stage,
+        include_provisional=include_provisional,
+        authorization_tokens=authorization_tokens,
+    )
+    if not report["dataset"]["ok"]:
+        if is_locked(spec):
+            raise PermissionError("locked dataset belum diotorisasi atau tidak valid; lihat preflight")
+        raise RuntimeError("dataset preflight gagal; lihat report")
+    if is_locked(spec):
+        if not report["ok"]:
+            raise PermissionError("locked dataset belum diotorisasi atau tidak valid; lihat preflight")
+    elif stage == "final" and not report["ok"]:
         raise RuntimeError("final preflight gagal; lihat report")
     exp_dir = _experiment_dir(root, spec)
     exp_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("preflight.json", "matrix.json", "refs.jsonl", "result.json"):
+        _preserve(exp_dir / name)
     write_json(exp_dir / "preflight.json", report)
     write_json(exp_dir / "matrix.json", report)
     refs: list[dict] = []
@@ -217,6 +266,7 @@ def run_experiment(
         plan = next(item for item in expand(spec) if item.key == entry["key"])
         if not entry["ready"]:
             refs.append({**entry, "outcome": "skipped"})
+            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
             if fail_fast:
                 break
             continue
@@ -224,6 +274,7 @@ def run_experiment(
         existing = find_execution(root, execution_sha)
         if existing:
             refs.append({**entry, "outcome": "reused", "path": str(existing)})
+            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
             continue
         try:
             if spec.kind == "retrieval":
@@ -231,8 +282,10 @@ def run_experiment(
             else:
                 final = _run_variant(spec, plan, build_execution_identity(spec, plan, root=root), root)
             refs.append({**entry, "outcome": "executed", "path": str(final)})
+            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
         except Exception as error:
             refs.append({**entry, "outcome": "failed", "error": str(error)})
+            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
             if fail_fast:
                 break
     write_jsonl_rows(exp_dir / "refs.jsonl", refs)

@@ -114,6 +114,8 @@ def load_judgments(path: Path) -> list[Judgment]:
                 query_id=query_id,
                 correct=_optional_bool(raw.get("correct")),
                 supported=_optional_bool(raw.get("supported")),
+                execution_sha256=str(raw["execution_sha256"]) if raw.get("execution_sha256") else None,
+                prediction_sha256=str(raw["prediction_sha256"]) if raw.get("prediction_sha256") else None,
             )
         )
     return judgments
@@ -199,7 +201,13 @@ def cmd_generation(args: argparse.Namespace) -> int:
     judgments = (
         load_judgments(Path(args.judgments)) if args.judgments else []
     )
-    result = evaluate_generation(golds, predictions, judgments)
+    result = evaluate_generation(
+        golds,
+        predictions,
+        judgments,
+        execution_sha256=args.execution_sha256,
+        allow_legacy_judgments=args.allow_legacy_judgments,
+    )
 
     meta = {
         "qrels": str(args.qrels),
@@ -416,7 +424,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     generation.add_argument("--qrels", default="data/benchmark/qrels/test.jsonl")
     generation.add_argument("--predictions", required=True, help="JSONL prediksi model")
-    generation.add_argument("--judgments", default=None, help="JSONL {query_id, correct, supported}")
+    generation.add_argument("--judgments", default=None, help="JSONL judgment dengan execution/prediction binding")
+    generation.add_argument("--execution-sha256", default=None)
+    generation.add_argument("--allow-legacy-judgments", action="store_true")
     generation.add_argument("--output", default="artifacts/reports/generation.json")
     generation.add_argument("--docs", default="docs/experiments/generation.md")
     generation.add_argument("--no-docs", action="store_true")

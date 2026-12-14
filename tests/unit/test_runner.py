@@ -631,3 +631,41 @@ def test_b2_does_not_forward_metadata_filters(tmp_path: Path) -> None:
     assert retriever.filters[-1] is None
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["extra"]["filters"] is None
+
+
+def test_runner_writes_evidence_with_trace_disabled(tmp_path: Path) -> None:
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B2",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+        retriever=FakeRetriever(),
+    )
+    evidence = [
+        json.loads(line)
+        for line in (run_dir / "evidence.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert not (run_dir / "traces.jsonl").exists()
+    assert evidence[0]["query_id"] == "q1"
+    assert evidence[0]["retrieval_status"] == "retrieved"
+    assert evidence[0]["final_evidence"][0]["chunk_id"] == "c1"
+    assert "text" not in evidence[0]["final_evidence"][0]
+    assert manifest["extra"]["evidence"]["count"] == 1
+
+
+def test_b0_evidence_is_explicitly_skipped(tmp_path: Path) -> None:
+    run_dir = run_variant(
+        ladder_path=LADDER,
+        variant_name="B0",
+        queries_path=query_file(tmp_path),
+        limit=1,
+        out_root=tmp_path / "runs",
+        generator=FakeGenerator(),
+    )
+    evidence = json.loads((run_dir / "evidence.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert evidence["retrieval_status"] == "skipped"
+    assert evidence["final_evidence"] == []
+    assert evidence["index_version"] is None

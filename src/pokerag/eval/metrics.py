@@ -235,6 +235,18 @@ def evaluate_gold(
                     "scores": score_query(hits, gold, cuts),
                     "top_doc_ids": [hit.doc_id for hit in hits],
                     "top_chunk_ids": [hit.chunk_id for hit in hits],
+                    "top_hits": [
+                        {
+                            "chunk_id": hit.chunk_id,
+                            "doc_id": hit.doc_id,
+                            "char_start": hit.char_start,
+                            "char_end": hit.char_end,
+                            "score": hit.score,
+                            "rank": hit.rank,
+                            "source": hit.source,
+                        }
+                        for hit in hits
+                    ],
                 }
             )
 

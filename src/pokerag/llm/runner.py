@@ -9,6 +9,8 @@ The orchestration itself is shared with the API through
 from __future__ import annotations
 
 import gc
+import hashlib
+import json
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -259,6 +261,7 @@ def run_variant(
 
     generation_started = time.perf_counter()
     predictions: list[dict] = []
+    evidence_rows: list[dict] = []
     records: list[RequestRecord] = []
     for query in ordered:
         result = results[query.query_id]
@@ -277,6 +280,32 @@ def run_variant(
         generation_ms = (time.perf_counter() - started) * 1000
         if trace_sink is not None:
             trace_sink[query.query_id] = trace
+
+        hits = list(result.hits)
+        evidence_rows.append(
+            {
+                "query_id": query.query_id,
+                "retrieval_status": "skipped" if str(config.retrieval["mode"]) == "off" else "retrieved",
+                "mode": str(config.retrieval["mode"]),
+                "strategy": str(config.retrieval["strategy"]),
+                "snapshot": config.corpus.get("snapshot"),
+                "index_version": config.corpus.get("index_version"),
+                "final_evidence": [
+                    {
+                        "chunk_id": hit.chunk_id,
+                        "doc_id": hit.doc_id,
+                        "char_start": hit.char_start,
+                        "char_end": hit.char_end,
+                        "score": float(hit.score),
+                        "rank": hit.rank,
+                    }
+                    for hit in hits
+                ],
+                "context_chars": sum(len(hit.text) for hit in hits) if hits else 0,
+                "model_input_tokens": answer.prompt_tokens,
+                "evidence_tokens": None,
+            }
+        )
 
         predictions.append(
             {
@@ -322,6 +351,19 @@ def run_variant(
         )
 
     timing["generation_pass_ms"] = round((time.perf_counter() - generation_started) * 1000, 3)
+    evidence_path = Path(out_root) / run_id / "evidence.jsonl"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_text = "".join(
+        json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
+        for row in evidence_rows
+    )
+    evidence_path.write_text(evidence_text, encoding="utf-8")
+    evidence_info = {
+        "path": "evidence.jsonl",
+        "count": len(evidence_rows),
+        "bytes": len(evidence_text.encode("utf-8")),
+        "sha256": hashlib.sha256(evidence_text.encode("utf-8")).hexdigest(),
+    }
     trace_info = None
     if trace_enabled and recorders:
         trace_path = Path(out_root) / run_id / "traces.jsonl"
@@ -332,8 +374,6 @@ def run_variant(
             if query.query_id in recorders
         )
         trace_path.write_text(body + "\n", encoding="utf-8")
-        import hashlib
-
         raw = trace_path.read_bytes()
         trace_info = {
             "enabled": True,
@@ -416,6 +456,7 @@ def run_variant(
             ),
             "sufficiency_retried": sum(1 for item in results.values() if item.retried),
             "trace": trace_info,
+            "evidence": evidence_info,
             "timing": timing,
             "adapter": variant.adapter.path,
             "adapter_path": adapter_path,

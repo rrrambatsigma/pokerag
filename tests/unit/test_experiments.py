@@ -17,6 +17,18 @@ from pokerag.experiments.runner import run_experiment
 from pokerag.experiments.spec import ConditionSpec, DatasetSpec, ExperimentSpec, expand
 from pokerag.eval.qrels import GoldDoc, GoldQuery, GoldSpan, write_gold
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def prepare_root(root: Path) -> None:
+    (root / "artifacts").mkdir(parents=True, exist_ok=True)
+    for name in ("configs", "artifacts/indexes", "artifacts/adapters"):
+        target = root / name
+        source = ROOT / name
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(source, target_is_directory=True)
+
 
 def dataset(tmp_path: Path) -> tuple[Path, Path]:
     queries = tmp_path / "queries.jsonl"
@@ -30,6 +42,7 @@ def dataset(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def spec(tmp_path: Path, *, kind: str = "retrieval", conditions=None, id: str = "test-exp") -> ExperimentSpec:
+    prepare_root(tmp_path)
     queries, qrels = dataset(tmp_path)
     return ExperimentSpec(
         id=id,
@@ -89,19 +102,28 @@ def test_final_is_refused_without_lock_or_authorization(tmp_path: Path) -> None:
 
 
 def _fake_retrieval_run(path: Path, identity: dict) -> None:
+    from pokerag.core.hashing import sha256_file
+    from pokerag.core.jsonl import write_jsonl
+
     path.mkdir(parents=True)
-    write_json(path / "manifest.json", {})
+    write_json(path / "manifest.json", {"effective_config": identity.get("effective_config")})
     write_json(path / "retrieval.json", {
-        "modes": {"dense": {"per_query": [{"query_id": "q1"}, {"query_id": "q2"}]}},
+        "meta": {"query_ids": identity["dataset"]["query_ids"], "evaluator": "legacy", "query_ids": identity["dataset"]["query_ids"]},
+        "modes": {"dense": {"per_query": [
+            {"query_id": "q1", "top_hits": [{"chunk_id": "c1"}]},
+            {"query_id": "q2", "top_hits": [{"chunk_id": "c2"}]},
+        ]}},
     })
+    write_jsonl(path / "per_query.jsonl", [])
+    artifacts = {"manifest": "manifest.json", "retrieval": "retrieval.json", "per_query": "per_query.jsonl"}
     write_json(path / "run.json", {
         "format": "pokerag-execution-run-v1",
         "status": "complete",
         "kind": "retrieval",
         "execution_sha256": identity["execution_sha256"],
         "execution_identity": identity,
-        "artifacts": {"manifest": "manifest.json", "retrieval": "retrieval.json"},
-        "hashes": {},
+        "artifacts": artifacts,
+        "hashes": {key: sha256_file(path / filename) for key, filename in artifacts.items()},
     })
 
 
@@ -142,3 +164,12 @@ def test_partial_failure_continues_matrix(tmp_path: Path, monkeypatch: pytest.Mo
     result = run_experiment(exp, root=tmp_path)
     assert result["result"]["failed"] == 1
     assert result["result"]["executed"] == 1
+
+
+def test_b0_identity_does_not_claim_an_index_version(tmp_path: Path) -> None:
+    exp = spec(tmp_path, kind="generation", conditions=[ConditionSpec(id="B0", variant="B0", protocol="ladder_generation_v1")])
+    plan = expand(exp)[0]
+    identity = build_execution_identity(exp, plan, root=tmp_path)
+    effective = identity["effective_config"]
+    assert effective["retrieval"]["mode"] == "off"
+    assert effective["corpus"]["index_version"] is None

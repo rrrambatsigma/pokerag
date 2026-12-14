@@ -13,6 +13,7 @@ from pokerag.eval.generation import (
     Prediction,
     PredictionCitation,
     evaluate_generation,
+    prediction_content_sha256,
     render_markdown,
     score_generation,
 )
@@ -132,6 +133,7 @@ def test_missing_judgment_is_none_and_ignored_in_the_mean() -> None:
         [answerable, unjudged],
         [prediction("q1"), prediction("q2")],
         judgments=[Judgment("q1", correct=True, supported=True)],
+        allow_legacy_judgments=True,
     )
 
     assert result["judged"] == 1
@@ -223,3 +225,44 @@ def test_answer_coverage_is_answerable_only() -> None:
     assert result["answerable"] == 1
     assert result["answered_answerable"] == 1
     assert result["answer_coverage"] == 1.0
+
+
+def test_judgment_binding_prevents_cross_seed_sharing() -> None:
+    pred_a = prediction("q1")
+    pred_b = prediction("q1")
+    pred_b = Prediction("q1", text="A different answer.", abstained=False, citations=pred_b.citations)
+    hash_a = prediction_content_sha256(pred_a)
+    hash_b = prediction_content_sha256(pred_b)
+    judgments = [
+        Judgment("q1", correct=True, supported=True, execution_sha256="run-a", prediction_sha256=hash_a),
+        Judgment("q1", correct=False, supported=False, execution_sha256="run-b", prediction_sha256=hash_b),
+    ]
+    result_a = evaluate_generation([gold("q1")], [pred_a], judgments, execution_sha256="run-a")
+    result_b = evaluate_generation([gold("q1")], [pred_b], judgments, execution_sha256="run-b")
+    assert result_a["judged"] == 1 and result_a["metrics"]["correct"] == 1.0
+    assert result_b["judged"] == 1 and result_b["metrics"]["correct"] == 0.0
+    mismatch = evaluate_generation([gold("q1")], [pred_a], judgments, execution_sha256="run-b")
+    assert mismatch["judged"] == 0
+    assert mismatch["unbound_judgments"] >= 1
+
+
+def test_legacy_judgment_requires_explicit_binding() -> None:
+    pred = prediction("q1")
+    legacy = Judgment("q1", correct=True, supported=True)
+    rejected = evaluate_generation([gold("q1")], [pred], [legacy], execution_sha256="run-a")
+    accepted = evaluate_generation(
+        [gold("q1")], [pred], [legacy], execution_sha256="run-a", allow_legacy_judgments=True
+    )
+    assert rejected["judged"] == 0
+    assert accepted["judged"] == 1
+    assert accepted["legacy_judgments"] == 1
+    assert accepted["metrics"]["correct"] == 1.0
+    assert accepted["metrics"]["supported"] == 1.0
+
+
+def test_missing_judgment_denominators_are_explicit() -> None:
+    result = evaluate_generation([gold("q1"), gold("q2")], [prediction("q1"), prediction("q2")], [])
+    assert result["judgment_coverage"] == 0.0
+    assert result["metric_denominators"]["correct"] == 0
+    assert result["metric_denominators"]["answer_coverage"] == 2
+    assert result["metrics"]["correct"] is None

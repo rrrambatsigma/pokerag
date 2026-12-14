@@ -52,7 +52,7 @@ class ExperimentSpec(BaseModel):
     conditions: list[ConditionSpec]
     fixed: dict[str, Any] = Field(default_factory=dict)
     seeds: list[int] = Field(default_factory=lambda: [7, 17, 27])
-    trace: Literal["off", "on", "selected"] = "off"
+    trace: Literal["off", "on"] = "off"
     trace_queries: list[str] = Field(default_factory=list)
     limit: int | None = None
     output_root: str = "artifacts/experiments"
@@ -73,6 +73,13 @@ class ExperimentSpec(BaseModel):
             raise ValueError("condition id duplikat")
         if not value:
             raise ValueError("experiment tanpa condition")
+        return value
+
+    @field_validator("trace_queries")
+    @classmethod
+    def _trace_queries(cls, value: list[str]) -> list[str]:
+        if value:
+            raise ValueError("selected-query tracing belum didukung; gunakan trace: on")
         return value
 
     @field_validator("seeds")

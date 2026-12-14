@@ -7,8 +7,20 @@ from pokerag.eval.qrels import GoldDoc, GoldQuery, GoldSpan, write_gold
 from pokerag.experiments.runner import run_experiment
 from pokerag.experiments.spec import ConditionSpec, DatasetSpec, ExperimentSpec
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def prepare_root(root: Path) -> None:
+    (root / "artifacts").mkdir(parents=True, exist_ok=True)
+    for name in ("configs", "artifacts/indexes", "artifacts/adapters"):
+        target = root / name
+        source = ROOT / name
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(source, target_is_directory=True)
 
 def test_a3_like_generation_plumbing_runs_two_conditions(tmp_path: Path, monkeypatch) -> None:
+    prepare_root(tmp_path)
     queries = tmp_path / "queries.jsonl"
     qrels = tmp_path / "qrels.jsonl"
     write_jsonl(queries, [{"query_id": "q1", "text": "one"}])

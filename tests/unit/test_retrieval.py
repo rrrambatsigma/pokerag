@@ -265,3 +265,16 @@ def test_load_qrels_keeps_order_and_rejects_duplicates(tmp_path: Path):
     )
     with pytest.raises(ValueError, match="duplikat"):
         load_qrels(path)
+
+
+def test_evaluate_honors_requested_candidate_depth_without_rerank() -> None:
+    depths: list[int] = []
+
+    class Stub:
+        def search(self, query, mode="hybrid", top_k=5):
+            depths.append(top_k)
+            return [hit(1, "d1"), hit(2, "d2")]
+
+    qrel = Qrel(query_id="q1", query="q", doc_id="d2")
+    evaluate(Stub(), [qrel], modes=["hybrid"], ks=[1, 5], top_k=20)
+    assert depths == [20]
