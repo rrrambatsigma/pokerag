@@ -1,0 +1,19 @@
+id: a5-tools-bundled-dev-v1
+title: A5 bundled B4 versus B6 comparison, development only
+kind: tool
+stage: dev
+dataset:
+  name: tools-dev
+  dataset: tools
+  split: dev
+  queries: data/benchmark/tools/dev_tools.jsonl
+  qrels: data/benchmark/tools/dev_tools.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: B4, variant: B4, protocol: a5_bundled_dev_v1}
+  - {id: B6, variant: B6, protocol: a5_bundled_dev_v1}
+seeds: [7]
+limit: 15
+trace: "on"
+notes: Bundled comparison, not isolated tool availability. B4 tool metrics not applicable.

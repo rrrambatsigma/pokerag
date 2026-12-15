@@ -1,0 +1,18 @@
+id: a3-verifier-diagnostic-dev-v1
+title: A3 verifier and repair diagnostic on the A6 development query set
+kind: generation
+stage: dev
+dataset:
+  name: adaptive-diagnostic-dev
+  dataset: dev
+  split: dev
+  queries: data/benchmark/diagnostics/a6-diagnostic-dev.jsonl
+  qrels: data/benchmark/diagnostics/a6-diagnostic-dev.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: verifier-on, variant: B4, protocol: ladder_generation_v1}
+  - {id: verifier-off, variant: B4, protocol: a3_verifier_ablation_v1, overrides: {verifier: false}}
+seeds: [7]
+trace: "on"
+notes: Same four purposive diagnostic queries as A6. Both use adaptive retrieval. Verifier and repair are bundled treatment. No independent quality judgment or locked benchmark.
