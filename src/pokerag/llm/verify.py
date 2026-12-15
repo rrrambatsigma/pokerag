@@ -254,8 +254,8 @@ class VerifyingGenerator:
                 tool_citations=tool_citations,
                 authorization_summary=authorization_summary,
             )
-            report = assess(answer)
             repairs += 1
+            report = assess(answer)
 
         if not report.supported:
             return Answer(

@@ -115,3 +115,26 @@ def test_still_unsupported_abstains() -> None:
     assert verifier.calls == 2
     assert answer.repairs == 1
     assert answer.verified is False
+
+
+def test_verification_attempt_indices_follow_completed_repairs():
+    from pokerag.llm.trace_recorder import TraceRecorder, trace_scope
+
+    for verdicts in ([True], [False, True], [False, False], [False, False, True]):
+        base = FakeBase()
+        verifier = FakeVerifier([Verdict(v, "test") for v in verdicts])
+        generator = VerifyingGenerator(
+            base, verifier, system_prompt="system",
+            repair_template="{evidence}|{question}|{answer}|{reason}",
+            max_repairs=len(verdicts) - 1,
+        )
+        recorder = TraceRecorder(variant="B4", canonical=True, effective_config={})
+        with trace_scope(recorder):
+            answer = generator.generate("q", [])
+        attempts = recorder.trace.verification_attempts
+        assert answer.repairs == base.complete_calls == len(verdicts) - 1
+        assert [a.attempt for a in attempts] == list(range(1, len(verdicts) + 1))
+        assert [a.attempt_id for a in attempts] == [f"ver-{i}" for i in range(1, len(verdicts) + 1)]
+        assert [a.repair_index for a in attempts] == list(range(len(verdicts)))
+        assert answer.verified is verdicts[-1]
+        assert answer.abstained is (not verdicts[-1])
