@@ -346,6 +346,7 @@ def run_variant(
                 input_tokens=answer.prompt_tokens,
                 output_tokens=answer.completion_tokens,
                 abstained=answer.abstained,
+                repairs=answer.repairs,
                 cited_chunk_ids=answer.cited_chunk_ids,
             )
         )
