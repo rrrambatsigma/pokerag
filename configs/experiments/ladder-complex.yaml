@@ -20,8 +20,6 @@ conditions:
   - id: B5
     variant: B5
     protocol: ladder_generation_v1
-    status: provisional
-    reason: adapter r17/r27 dan persetujuan lisensi B5 belum tersedia
   - {id: B6, variant: B6, protocol: ladder_generation_v1}
 seeds: [7, 17, 27]
 trace: "off"

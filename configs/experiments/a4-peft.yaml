@@ -16,7 +16,5 @@ conditions:
   - id: B5
     variant: B5
     protocol: ladder_generation_v1
-    status: provisional
-    reason: hanya adapter seed 7 tersedia; SFT v2 review dan lisensi pending
 seeds: [7, 17, 27]
 trace: "off"

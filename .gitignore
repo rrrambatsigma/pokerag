@@ -32,3 +32,6 @@ data/benchmark/qrels/test-*.provenance.json
 
 # Local final-run authorizations bind the committed Git SHA
 data/benchmark/qrels/test.authorization.json
+
+# Reviewed fact-derived SFT data stays local pending distribution clearance
+data/sft/v2-reviewed/
