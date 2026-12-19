@@ -21,6 +21,8 @@ Corrected and newly defined metrics are versioned explicitly:
 
 from __future__ import annotations
 
+from tqdm.auto import tqdm
+
 import math
 from collections.abc import Sequence
 from typing import Iterable
@@ -186,6 +188,7 @@ def evaluate_gold(
     rerank=None,
     rerank_candidates: int | None = None,
     candidate_k: int | None = None,
+    progress: bool = False,
 ) -> dict:
     """Run answerable queries in every mode and aggregate overall and per slice.
 
@@ -224,7 +227,7 @@ def evaluate_gold(
 
     for mode in modes:
         rows: list[dict] = []
-        for gold in usable:
+        for gold in tqdm(usable, desc=f"Retrieval {mode}", unit="query", disable=not progress, position=1, leave=False):
             hits = retriever.search(gold.query, mode=mode, top_k=search_depth)
             if rerank is not None:
                 hits = list(rerank(gold.query, hits, depth))

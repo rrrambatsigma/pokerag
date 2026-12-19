@@ -8,6 +8,8 @@ The orchestration itself is shared with the API through
 
 from __future__ import annotations
 
+from tqdm.auto import tqdm
+
 import gc
 import hashlib
 import json
@@ -106,6 +108,7 @@ def run_variant(
     tools: bool | None = None,
     research_protocol: str = "not_assessed",
     no_overwrite: bool = False,
+    progress: bool = False,
 ) -> Path:
     ladder_path = Path(ladder_path)
     ladder = load_ladder(ladder_path)
@@ -201,7 +204,7 @@ def run_variant(
             warm = time.perf_counter()
             retriever.search("warmup", mode=str(config.retrieval["mode"]), top_k=1)
             timing["warmup_ms"] = round((time.perf_counter() - warm) * 1000, 3)
-        for query in ordered:
+        for query in tqdm(ordered, desc=f"{variant_name} retrieval", unit="query", disable=not progress, position=1, leave=False):
             started = time.perf_counter()
             filters = query.filters if config.retrieval["filter_allowed"] else None
             recorder = (
@@ -268,7 +271,7 @@ def run_variant(
     predictions: list[dict] = []
     evidence_rows: list[dict] = []
     records: list[RequestRecord] = []
-    for query in ordered:
+    for query in tqdm(ordered, desc=f"{variant_name} generation", unit="query", disable=not progress, position=1, leave=False):
         result = results[query.query_id]
         trace = traces[query.query_id]
         started = time.perf_counter()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tqdm.auto import tqdm
+
 import json
 import os
 import shutil
@@ -104,6 +106,7 @@ def _run_variant(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Path
             tools=plan.overrides.get("tools"),
             research_protocol=plan.protocol,
             no_overwrite=True,
+            progress=True,
         )
         final = run_dir(root, identity["execution_sha256"])
         if final.exists():
@@ -163,6 +166,7 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
                 rerank=reranker.rerank if reranker is not None else None,
                 rerank_candidates=candidate_k if reranker is not None else None,
                 candidate_k=candidate_k,
+                progress=True,
             )
             index_version = retriever.index_version
     else:
@@ -178,6 +182,7 @@ def _run_retrieval(spec: ExperimentSpec, plan: RunPlan, identity: dict, root: Pa
                 rerank=reranker.rerank if reranker is not None else None,
                 rerank_candidates=candidate_k,
                 top_k=candidate_k,
+                progress=True,
             )
             index_version = retriever.index_version
     result["meta"] = {
@@ -262,32 +267,42 @@ def run_experiment(
     write_json(exp_dir / "preflight.json", report)
     write_json(exp_dir / "matrix.json", report)
     refs: list[dict] = []
-    for entry in report["matrix"]:
-        plan = next(item for item in expand(spec) if item.key == entry["key"])
-        if not entry["ready"]:
-            refs.append({**entry, "outcome": "skipped"})
-            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
-            if fail_fast:
-                break
-            continue
-        execution_sha = entry["execution_sha256"]
-        existing = find_execution(root, execution_sha)
-        if existing:
-            refs.append({**entry, "outcome": "reused", "path": str(existing)})
-            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
-            continue
-        try:
-            if spec.kind == "retrieval":
-                final = _run_retrieval(spec, plan, build_execution_identity(spec, plan, root=root), root)
-            else:
-                final = _run_variant(spec, plan, build_execution_identity(spec, plan, root=root), root)
-            refs.append({**entry, "outcome": "executed", "path": str(final)})
-            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
-        except Exception as error:
-            refs.append({**entry, "outcome": "failed", "error": str(error)})
-            write_jsonl_rows(exp_dir / "refs.jsonl", refs)
-            if fail_fast:
-                break
+    with tqdm(total=len(report["matrix"]), desc=spec.id, unit="run", position=0) as bar:
+        for entry in report["matrix"]:
+            bar.set_description(entry["key"])
+            plan = next(item for item in expand(spec) if item.key == entry["key"])
+            if not entry["ready"]:
+                refs.append({**entry, "outcome": "skipped"})
+                write_jsonl_rows(exp_dir / "refs.jsonl", refs)
+                bar.update(1)
+                bar.set_postfix_str(refs[-1]["outcome"])
+                if fail_fast:
+                    break
+                continue
+            execution_sha = entry["execution_sha256"]
+            existing = find_execution(root, execution_sha)
+            if existing:
+                refs.append({**entry, "outcome": "reused", "path": str(existing)})
+                write_jsonl_rows(exp_dir / "refs.jsonl", refs)
+                bar.update(1)
+                bar.set_postfix_str("reused")
+                continue
+            try:
+                if spec.kind == "retrieval":
+                    final = _run_retrieval(spec, plan, build_execution_identity(spec, plan, root=root), root)
+                else:
+                    final = _run_variant(spec, plan, build_execution_identity(spec, plan, root=root), root)
+                refs.append({**entry, "outcome": "executed", "path": str(final)})
+                write_jsonl_rows(exp_dir / "refs.jsonl", refs)
+                bar.update(1)
+                bar.set_postfix_str("executed")
+            except Exception as error:
+                refs.append({**entry, "outcome": "failed", "error": str(error)})
+                write_jsonl_rows(exp_dir / "refs.jsonl", refs)
+                bar.update(1)
+                bar.set_postfix_str(refs[-1]["outcome"])
+                if fail_fast:
+                    break
     write_jsonl_rows(exp_dir / "refs.jsonl", refs)
     write_json(
         exp_dir / "result.json",
