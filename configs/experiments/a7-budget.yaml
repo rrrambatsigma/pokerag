@@ -1,0 +1,19 @@
+id: a7-budget-v1
+title: A7 evidence budget with matched B4
+kind: generation
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: k3, variant: B4, protocol: a7_budget_v1, overrides: {top_k: 3, candidate_k: 20}}
+  - {id: k10, variant: B4, protocol: a7_budget_v1, overrides: {top_k: 10, candidate_k: 20}}
+seeds: [7, 17, 27]
+trace: "off"
+notes: k5 control from original Ladder Core B4. Candidate budget 20, adaptive retry unchanged.
