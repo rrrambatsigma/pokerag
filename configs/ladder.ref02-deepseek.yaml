@@ -123,7 +123,7 @@ configs:
     verifier: true
     adapter:
       enabled: true
-      path: "artifacts/adapters/B5-r{seed}"
+      path: "artifacts/adapters/B5-v2-r{seed}"
       reason: "Data training dari fakta, bukan teks korpus; lihat ADR-0020. Adapter harus dilatih per seed sebelum B5 dijalankan."
     notes: "B4 dengan adapter LoRA/QLoRA pada base yang sama. Adapter dilatih oleh `pokerag-sft train`; runner memakai path dengan {seed} terisi."
 
