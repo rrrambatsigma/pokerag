@@ -44,11 +44,24 @@ class SufficiencyRef(Strict):
     retry_factor: int = 2
 
 
+class RemoteVerifierRef(Strict):
+    """Explicit, metered research verifier; generator remains the pinned base."""
+    provider: Literal["opencode-console-metered"] = "opencode-console-metered"
+    endpoint: Literal["https://opencode.ai/inference/openai/v1/chat/completions"] = "https://opencode.ai/inference/openai/v1/chat/completions"
+    model_id: Literal["deepseek-v4.1-flash"] = "deepseek-v4.1-flash"
+    revision: None = None  # Provider does not expose a pinned revision.
+    temperature: float = Field(default=0.2, ge=0)
+    top_p: float = Field(default=0.9, gt=0, le=1)
+    max_new_tokens: int = Field(default=2048, gt=0, le=2048)
+    timeout_seconds: float = Field(default=120, gt=0, le=120)
+
+
 class VerifierRef(Strict):
     system_prompt: str
     user_prompt: str
     repair_user_prompt: str
     max_repairs: int = 1
+    remote: RemoteVerifierRef | None = None
 
 
 class RetrievalRef(Strict):

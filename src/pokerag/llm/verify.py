@@ -8,14 +8,14 @@ abstains instead of shipping an unsupported answer.
 
 from __future__ import annotations
 
-import re
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from pokerag.llm.base import Answer, Completion
 from pokerag.llm.prompts import render_evidence
-from pokerag.llm.qwen import QwenGenerator, _extract_payload, parse_answer
+from pokerag.llm.qwen import QwenGenerator, parse_answer
 from pokerag.llm.temporal import (
     TemporalCheck,
     VerificationReport,
@@ -27,7 +27,6 @@ from pokerag.retrieval.types import Hit
 from pokerag.llm.trace_recorder import call_scope, current_recorder
 from pokerag.llm.trace import VerificationAttemptTrace
 
-SUPPORTED_FIELD = re.compile(r'"supported"\s*:\s*(true|false)', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -39,6 +38,7 @@ class Verdict:
     raw: str | None = None
     parse_mode: str | None = None
     call_id: str | None = None
+    category: str | None = None
 
 
 class Verifier(Protocol):
@@ -47,40 +47,66 @@ class Verifier(Protocol):
     ) -> Verdict: ...
 
 
-def parse_verdict(text: str) -> Verdict:
-    payload = _extract_payload(text)
-    if payload is not None and "supported" in payload:
-        supported = payload.get("supported")
-        if isinstance(supported, str):
-            supported = supported.strip().lower() == "true"
-        return Verdict(
-            bool(supported), str(payload.get("reason") or "").strip(), parse_mode="json"
-        )
+def parse_verdict(text: str, *, require_category: bool = False) -> Verdict:
+    """Accept one complete JSON object, never truthiness or keyword guesses."""
+    def invalid() -> Verdict:
+        return Verdict(False, "invalid verifier output", parse_mode="fallback",
+                       category="malformed")
 
-    match = SUPPORTED_FIELD.search(text)
-    if match:
-        return Verdict(
-            match.group(1).lower() == "true", text.strip()[:200], parse_mode="fields"
-        )
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate verdict field")
+            result[key] = value
+        return result
 
-    lowered = text.lower()
-    if "not supported" in lowered or "unsupported" in lowered:
-        return Verdict(False, text.strip()[:200], parse_mode="heuristic")
-    if "supported" in lowered:
-        return Verdict(True, text.strip()[:200], parse_mode="heuristic")
-    return Verdict(False, "unparseable verifier output", parse_mode="fallback")
+    # Preserve compatibility with a single complete object wrapped in prose.
+    if text.count("{") != 1 or text.count("}") != 1:
+        return invalid()
+    try:
+        payload = json.loads(text[text.index("{"):text.rindex("}") + 1],
+                             object_pairs_hook=unique_pairs)
+    except (ValueError, TypeError):
+        return invalid()
+    if not isinstance(payload, dict):
+        return invalid()
+    supported = payload.get("supported")
+    reason = payload.get("reason")
+    category = payload.get("category")
+    if type(supported) is not bool or not isinstance(reason, str) or not reason.strip():
+        return invalid()
+    if require_category or "category" in payload:
+        if not isinstance(category, str) or category not in (
+            "entailed", "contradicted", "insufficient", "abstention"
+        ):
+            return invalid()
+        if supported != (category in ("entailed", "abstention")):
+            return invalid()
+    return Verdict(supported, reason.strip(), parse_mode="json", category=category)
+
+
+class VerificationCompletion(Protocol):
+    def complete(
+        self, messages: Sequence[dict[str, str]], *,
+        max_new_tokens: int | None = None, use_adapter: bool = False
+    ) -> Completion: ...
 
 
 class QwenVerifier:
+    """Shared claim verification prompts and strict parser, with injectable completion."""
     def __init__(
         self,
-        model: QwenGenerator,
+        model: VerificationCompletion,
         system_prompt: str,
         user_template: str,
+        *,
+        max_new_tokens: int = 256,
     ) -> None:
         self._model = model
         self._system = system_prompt
         self._user = user_template
+        self._max_new_tokens = max_new_tokens
 
     def verify(
         self, question: str, answer: Answer, evidence: Sequence[Hit]
@@ -89,6 +115,7 @@ class QwenVerifier:
             self._user.replace("{evidence}", render_evidence(evidence))
             .replace("{question}", question)
             .replace("{answer}", answer.text)
+            .replace("{abstained}", str(answer.abstained).lower())
         )
         tool_block = render_tool_trace(answer.tool_trace)
         if tool_block:
@@ -99,16 +126,18 @@ class QwenVerifier:
                     {"role": "system", "content": self._system},
                     {"role": "user", "content": user},
                 ],
-                max_new_tokens=256,
+                max_new_tokens=self._max_new_tokens,
                 use_adapter=False,
             )
-        verdict = parse_verdict(completion.text)
+        verdict = parse_verdict(completion.text, require_category="{abstained}" in self._user)
+        if verdict.category == "abstention" and not answer.abstained:
+            verdict = Verdict(False, "abstention label on non-abstained answer", parse_mode="fallback", category="malformed")
         recorder = current_recorder()
         if recorder is not None:
             recorder.parse(
                 completion.call_id,
                 verdict.parse_mode,
-                {"supported": verdict.supported, "reason": verdict.reason},
+                {"supported": verdict.supported, "reason": verdict.reason, "category": verdict.category},
             )
         return Verdict(
             supported=verdict.supported,
@@ -118,6 +147,7 @@ class QwenVerifier:
             raw=completion.text,
             parse_mode=verdict.parse_mode,
             call_id=completion.call_id,
+            category=verdict.category,
         )
 
 
@@ -202,6 +232,7 @@ class VerifyingGenerator:
                         verdict={
                             "supported": verdict.supported,
                             "reason": verdict.reason,
+                            "category": verdict.category,
                         },
                         temporal=temporal.as_dict(),
                         tool_consistent=consistent,

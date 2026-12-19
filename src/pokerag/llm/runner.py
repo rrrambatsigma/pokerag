@@ -119,6 +119,11 @@ def run_variant(
 
     variant = ladder.configs[variant_name]
     root = ladder_path.resolve().parent.parent
+    if ladder.verifier is not None and ladder.verifier.remote is not None and (variant.verifier if verifier is None else verifier):
+        from pokerag.llm.remote_verifier import api_key, require_opt_in
+
+        require_opt_in()
+        api_key(root)
     factory = GeneratorFactory(ladder, root)
     prompts = factory.prompt_set(variant_name)
     queries = load_queries(Path(queries_path))

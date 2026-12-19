@@ -1,0 +1,20 @@
+id: ref02-tools-dev-v1
+title: REF-02 tools prompt ablation
+kind: tool
+stage: dev
+dataset:
+  name: tools-dev
+  dataset: tools
+  split: dev
+  queries: data/benchmark/tools/dev_tools.jsonl
+  qrels: data/benchmark/tools/dev_tools.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: C0, variant: B6, protocol: ref02_v1}
+  - {id: C1, variant: B6, protocol: ref02_v1, overrides: {ladder: configs/ladder.ref02-verifier.yaml}}
+  - {id: C2, variant: B6, protocol: ref02_v1, overrides: {ladder: configs/ladder.ref02-full.yaml}}
+seeds: [7]
+limit: 15
+trace: "on"
+notes: Development only. Shared strict parser; C0 original prompts, C1 verifier v2, C2 verifier and repair v2.

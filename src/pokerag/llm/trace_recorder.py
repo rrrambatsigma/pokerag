@@ -207,6 +207,7 @@ class TraceRecorder:
         duration_ms: float,
         parent_id: str | None = None,
         call_id: str | None = None,
+        provider_metadata: dict | None = None,
     ) -> str:
         call_id = call_id or uuid.uuid4().hex
         stored, truncated, original = _bound(raw_output)
@@ -229,6 +230,7 @@ class TraceRecorder:
                 model_id=model_id,
                 revision=revision,
                 tokenizer=tokenizer,
+                provider_metadata=provider_metadata,
                 messages=list(messages),
                 sampling=sampling,
                 max_new_tokens=max_new_tokens,

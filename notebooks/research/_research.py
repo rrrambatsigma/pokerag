@@ -137,7 +137,10 @@ def run_dev(root,filename,mode):
     if mode!="dev" or filename not in {
         "a2-retrieval-dev.yaml","a3-verifier-dev-trace.yaml","a6-adaptive-dev.yaml",
         "a5-tools-bundled-dev.yaml","a7-budget-dev.yaml","a6-adaptive-diagnostic-dev.yaml",
-        "a3-verifier-diagnostic-dev.yaml", "a7-budget-diagnostic-dev.yaml"}:
+        "a3-verifier-diagnostic-dev.yaml", "a7-budget-diagnostic-dev.yaml",
+        "ref02-verifier-dev.yaml", "ref02-tools-dev.yaml",
+        "ref02-deepseek-verifier-dev.yaml", "ref02-deepseek-tools-dev.yaml",
+        "ref02-extended-dev.yaml"}:
         raise PermissionError("Hanya spec dev eksplisit yang diperbolehkan.")
     from pokerag.experiments.spec import load_spec
     from pokerag.experiments.guard import is_locked

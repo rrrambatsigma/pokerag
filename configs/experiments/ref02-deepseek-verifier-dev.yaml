@@ -1,0 +1,18 @@
+id: ref02-deepseek-verifier-dev-v1
+title: REF-02 DeepSeek integration on generation diagnostics
+kind: generation
+stage: dev
+dataset:
+  name: adaptive-diagnostic-dev
+  dataset: dev
+  split: dev
+  queries: data/benchmark/diagnostics/a6-diagnostic-dev.jsonl
+  qrels: data/benchmark/diagnostics/a6-diagnostic-dev.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: local, variant: B4, protocol: ref02_deepseek_v1}
+  - {id: remote, variant: B4, protocol: ref02_deepseek_v1, overrides: {ladder: configs/ladder.ref02-deepseek.yaml}}
+seeds: [7]
+trace: "on"
+notes: Development only. Original C0 verifier and repair prompts; remote condition changes verifier backend and sampling budget only. No locked test.

@@ -1,0 +1,12 @@
+EVIDENCE
+{evidence}
+
+QUESTION
+{question}
+
+ANSWER
+{answer}
+ABSTAINED
+{abstained}
+
+Evaluate the answer, not the premise alone. Return the verdict JSON.

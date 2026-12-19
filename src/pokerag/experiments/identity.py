@@ -149,6 +149,10 @@ def _generation_effective(spec: ExperimentSpec, plan: RunPlan, root: Path) -> tu
     retrieval_path = resolve(root, plan.overrides.get("retrieval_config", "configs/retrieval.v2.yaml"))
     ladder = load_ladder(ladder_path)
     ladder.require_pinned()
+    if ladder.verifier is not None and ladder.verifier.remote is not None:
+        from pokerag.experiments.guard import is_locked
+        if spec.stage != "dev" or is_locked(spec, root):
+            raise PermissionError("Remote verifier pilot is restricted to unlocked dev experiments")
     config_root = ladder_path.resolve().parent.parent
     cfg = load_retrieval_config(retrieval_path)
     factory = GeneratorFactory(ladder, config_root)

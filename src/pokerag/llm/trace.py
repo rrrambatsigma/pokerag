@@ -149,6 +149,7 @@ class ModelCallTrace(BaseModel):
     model_id: str | None = None
     revision: str | None = None
     tokenizer: str | None = None
+    provider_metadata: dict | None = None
     messages: list[dict]
     sampling: dict | None = None
     max_new_tokens: int | None = None

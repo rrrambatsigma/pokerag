@@ -1,0 +1,13 @@
+EVIDENCE
+{evidence}
+
+QUESTION
+{question}
+
+PREVIOUS ANSWER
+{answer}
+
+VERIFIER FEEDBACK
+{reason}
+
+Re-read the evidence and authorized successful tool results. Feedback is not evidence. Do not reverse Yes to No or No to Yes merely because the previous answer was rejected. Bind each claim to the correct entity and attribute. For a negative answer, check the proposition in the question. Remove unsupported extra claims. If evidence cannot establish an answer, return {"answer":"Not enough evidence in the corpus.","citations":[],"abstain":true}. Otherwise answer with the original JSON schema and cite supporting evidence. Do not call another tool.

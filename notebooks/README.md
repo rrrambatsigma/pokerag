@@ -104,3 +104,8 @@ dan mencocokkan `pool_sha256`.
   test ke training.
 - Kalau `pip install` gagal di Colab, cukup pasang paket tambahan:
   `pip install -q peft accelerate bitsandbytes`.
+
+## Research and diagnostics
+
+`research/01_*.ipynb` through `08_*.ipynb` are permanent formal experiment notebooks.
+`diagnostics/refXX/` contains temporary development-only notebooks. Preserve execution artifacts and summarize decisions in docs before archiving diagnostics. Do not tune on locked test. Diagnostics default to load mode.

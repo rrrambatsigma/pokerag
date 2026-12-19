@@ -1,0 +1,19 @@
+id: ref02-deepseek-tools-dev-v1
+title: REF-02 DeepSeek integration on tool diagnostics
+kind: tool
+stage: dev
+dataset:
+  name: tools-dev
+  dataset: tools
+  split: dev
+  queries: data/benchmark/tools/dev_tools.jsonl
+  qrels: data/benchmark/tools/dev_tools.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: local, variant: B6, protocol: ref02_deepseek_v1}
+  - {id: remote, variant: B6, protocol: ref02_deepseek_v1, overrides: {ladder: configs/ladder.ref02-deepseek.yaml}}
+seeds: [7]
+limit: 15
+trace: "on"
+notes: Development only. Original C0 verifier and repair prompts; remote condition changes verifier backend and sampling budget only. No locked test.
