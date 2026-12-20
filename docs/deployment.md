@@ -35,6 +35,7 @@ cp .env.example .env
 | Variabel | Arti |
 | --- | --- |
 | `POKERAG_VARIANT` | Varian API, default `B4` (fp16) |
+| `POKERAG_API_PORT` | Port host API, default `8001` (port internal tetap `8000`) |
 | `POKERAG_FRONTEND_PORT` | Port host frontend, default `8090` |
 | `POKERAG_UID`, `POKERAG_GID` | UID/GID host agar `artifacts/` tidak jadi milik root |
 | `HF_CACHE_DIR` | Path absolut cache Hugging Face di host |
@@ -88,7 +89,7 @@ Nyalakan semuanya:
 docker compose up -d
 ```
 
-Frontend di `http://127.0.0.1:8090`, API di `http://127.0.0.1:8000`,
+Frontend di `http://127.0.0.1:8090`, API di `http://127.0.0.1:8001`,
 Qdrant di `http://127.0.0.1:6333`.
 
 Default Compose memakai `configs/retrieval.qdrant.yaml` dengan exact dense

@@ -46,7 +46,7 @@ docker compose run --rm backend python scripts/check_qdrant_parity.py \
 docker compose up -d
 ```
 
-Frontend: http://127.0.0.1:8090. API: http://127.0.0.1:8000.
+Frontend: http://127.0.0.1:8090. API: http://127.0.0.1:8001.
 Default serving variant: B4. Check backend health before using the UI.
 Mock fallback is not live inference.
 
