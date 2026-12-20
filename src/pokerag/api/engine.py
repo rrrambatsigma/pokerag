@@ -26,7 +26,7 @@ from pokerag.llm.trace_recorder import TraceRecorder
 from pokerag.retrieval.config import RetrievalConfig
 from pokerag.retrieval.types import Hit
 
-DEMO_VARIANTS = ("B0", "B1", "B2", "B3", "B4", "B6")
+DEMO_VARIANTS = ("B0", "B1", "B2", "B3", "B4", "B5", "B6")
 
 
 class RetrieverLike(Protocol):
@@ -74,10 +74,10 @@ class VariantEngine:
         self._matcher: TitleMatcher | None = None
 
     def variant_names(self) -> tuple[str, ...]:
-        return DEMO_VARIANTS
+        return tuple(name for name in DEMO_VARIANTS if not self._ladder.configs[name].adapter.enabled or getattr(self._base, '_has_adapter', False))
 
     def _variant(self, name: str):
-        if name not in DEMO_VARIANTS:
+        if name not in self.variant_names():
             raise ValueError(f"variant demo tidak dikenal: {name}")
         return self._ladder.configs[name]
 

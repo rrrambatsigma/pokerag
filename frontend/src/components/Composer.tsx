@@ -28,8 +28,8 @@ export function Composer({ disabled, onSend }: ComposerProps) {
           id="composer-input"
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder="Tanya tentang Pokémon…"
-          aria-label="Pertanyaan"
+          placeholder="Ask about Pokémon…"
+          aria-label="Question"
           autoComplete="off"
           disabled={disabled}
         />

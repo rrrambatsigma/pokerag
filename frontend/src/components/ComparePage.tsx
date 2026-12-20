@@ -67,7 +67,7 @@ function retried(trace?: ExecutionTrace): boolean | null {
 
 function filterView(trace?: ExecutionTrace): { key: string; label: string } | null {
   if (!trace || !trace.retrieval) return null;
-  if (trace.retrieval.filters == null) return { key: 'none', label: 'tidak ada filter' };
+  if (trace.retrieval.filters == null) return { key: 'none', label: 'none filter' };
   const label = JSON.stringify(trace.retrieval.filters);
   return { key: label, label };
 }
@@ -217,7 +217,7 @@ export function ComparePage({ health, settings, onInspect }: ComparePageProps) {
     <div className="win compare-page">
       <div className="win-title">
         <span>COMPARE</span>
-        <span>{running ? 'berjalan berurutan' : `${selected.length} varian dipilih`}</span>
+        <span>{running ? 'running sequentially' : `${selected.length} variants selected`}</span>
       </div>
       {unavailable && (
         <div className="trace-warning" role="alert">
@@ -229,8 +229,8 @@ export function ComparePage({ health, settings, onInspect }: ComparePageProps) {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           rows={2}
-          placeholder="Pertanyaan yang sama untuk semua varian"
-          aria-label="Pertanyaan perbandingan"
+          placeholder="Question yang sama untuk semua varian"
+          aria-label="Question perbandingan"
           disabled={running || unavailable}
         />
         <div className="compare-variants">
@@ -243,13 +243,12 @@ export function ComparePage({ health, settings, onInspect }: ComparePageProps) {
                 disabled={running || unavailable}
               />
               {variant}
-              {variant === 'B5' && <span className="pill">pilot SFT v1</span>}
             </label>
           ))}
         </div>
         <div className="answer-actions">
           <button className="btn primary" onClick={run} disabled={running || unavailable || !query.trim() || selected.length === 0}>
-            Jalankan
+            Run
           </button>
           <button className="btn" onClick={stop} disabled={!running}>Stop</button>
           <span className="sub">
@@ -274,7 +273,7 @@ export function ComparePage({ health, settings, onInspect }: ComparePageProps) {
           </thead>
           <tbody>
             <tr>
-              <td>Status hasil</td>
+              <td>Result status</td>
               {results.map((item) => (
                 <td key={item.variant}>
                   <span className={`trace-status ${item.status === 'done' ? 'completed' : item.status}`}>{item.status}</span>
@@ -331,17 +330,17 @@ export function ComparePage({ health, settings, onInspect }: ComparePageProps) {
               const evidence = item.trace.attempts.at(-1)?.final_evidence;
               return (
                 <td key={item.variant} className="mono">
-                  {evidence == null ? 'not recorded' : evidence.map((candidate) => candidate.chunk_id).join(', ') || '0 hasil'}
+                  {evidence == null ? 'not recorded' : evidence.map((candidate) => candidate.chunk_id).join(', ') || '0 results'}
                 </td>
               );
             })}</tr>
             <tr><td>Model citations</td>{results.map((item) => {
               const value = citations(item.trace).model;
-              return <td key={item.variant} className="mono">{!item.trace ? 'not recorded' : value == null ? 'not recorded' : value.join(', ') || '0 hasil'}</td>;
+              return <td key={item.variant} className="mono">{!item.trace ? 'not recorded' : value == null ? 'not recorded' : value.join(', ') || '0 results'}</td>;
             })}</tr>
             <tr><td>Display fallback</td>{results.map((item) => {
               const value = citations(item.trace).fallback;
-              return <td key={item.variant} className="mono">{!item.trace ? 'not recorded' : value == null ? 'not recorded' : value.join(', ') || '0 hasil'}</td>;
+              return <td key={item.variant} className="mono">{!item.trace ? 'not recorded' : value == null ? 'not recorded' : value.join(', ') || '0 results'}</td>;
             })}</tr>
             <tr><td>Final sufficiency / retry</td>{results.map((item) => {
               const value = finalSufficiency(item.trace);

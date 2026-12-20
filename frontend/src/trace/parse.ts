@@ -1,4 +1,4 @@
-import type { ExecutionTrace, ParsedTrace, TraceImportResult } from './types';
+import type { ExecutionTrace, ParsedTrace, TraceImporttResult } from './types';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const STATUSES = new Set(['running', 'completed', 'skipped', 'error', 'not_recorded']);
@@ -247,7 +247,7 @@ export function parseTrace(value: unknown, source = 'trace'): ParsedTrace {
   return { trace, warnings };
 }
 
-export async function parseTraceFile(file: File): Promise<TraceImportResult> {
+export async function parseTraceFile(file: File): Promise<TraceImporttResult> {
   if (file.size > MAX_BYTES) {
     return {
       traces: [],

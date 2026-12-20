@@ -111,6 +111,22 @@ def _expected_snapshot(effective: Mapping[str, Any] | None) -> str | None:
     return (effective.get("corpus") or {}).get("snapshot")
 
 
+def _snapshot_matches(expected: str, lock: Mapping[str, Any], root: Path) -> bool:
+    if expected == lock.get("snapshot"):
+        return True
+    # Effective configs use the snapshot name; locks bind its immutable ID.
+    if expected != lock.get("snapshot_name"):
+        return False
+    path = root / "artifacts/raw/manifests/snapshot.json"
+    if not path.is_file():
+        return False
+    manifest = read_json(path)
+    return (
+        manifest.get("name") == expected
+        and manifest.get("snapshot_id") == lock.get("snapshot")
+    )
+
+
 def _expected_index(effective: Mapping[str, Any] | None) -> dict[str, str]:
     if not effective:
         return {}
@@ -238,7 +254,7 @@ def locked_dataset_report(
         expected_index = _expected_index(effective_config)
         expected_config_sha = sha256_json(dict(effective_config)) if effective_config else None
         expected_snapshot = _expected_snapshot(effective_config)
-        if expected_snapshot and lock.get("snapshot") and expected_snapshot != lock.get("snapshot"):
+        if expected_snapshot and lock.get("snapshot") and not _snapshot_matches(expected_snapshot, lock, root):
             problems.append("effective snapshot tidak cocok dengan lock")
         for candidate in authorizations:
             if candidate.get("dataset") != entry_name:

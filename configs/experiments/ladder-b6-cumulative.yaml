@@ -1,0 +1,20 @@
+id: ladder-b6-cumulative-v2
+title: Supplementary cumulative B6 on the locked Core benchmark
+kind: generation
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - id: B6
+    variant: B6
+    protocol: ladder_cumulative_v2
+    overrides: {ladder: configs/ladder.cumulative.yaml}
+seeds: [7, 17, 27]
+trace: "off"

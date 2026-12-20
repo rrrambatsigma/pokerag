@@ -115,3 +115,65 @@ def test_still_unsupported_abstains() -> None:
     assert verifier.calls == 2
     assert answer.repairs == 1
     assert answer.verified is False
+
+
+def test_verification_attempt_indices_follow_completed_repairs():
+    from pokerag.llm.trace_recorder import TraceRecorder, trace_scope
+
+    for verdicts in ([True], [False, True], [False, False], [False, False, True]):
+        base = FakeBase()
+        verifier = FakeVerifier([Verdict(v, "test") for v in verdicts])
+        generator = VerifyingGenerator(
+            base, verifier, system_prompt="system",
+            repair_template="{evidence}|{question}|{answer}|{reason}",
+            max_repairs=len(verdicts) - 1,
+        )
+        recorder = TraceRecorder(variant="B4", canonical=True, effective_config={})
+        with trace_scope(recorder):
+            answer = generator.generate("q", [])
+        attempts = recorder.trace.verification_attempts
+        assert answer.repairs == base.complete_calls == len(verdicts) - 1
+        assert [a.attempt for a in attempts] == list(range(1, len(verdicts) + 1))
+        assert [a.attempt_id for a in attempts] == [f"ver-{i}" for i in range(1, len(verdicts) + 1)]
+        assert [a.repair_index for a in attempts] == list(range(len(verdicts)))
+        assert answer.verified is verdicts[-1]
+        assert answer.abstained is (not verdicts[-1])
+
+
+def test_strict_verdict_rejects_malformed():
+    for raw in (
+        'supported', 'not clearly supported', '{"supported":42,"reason":"x"}',
+        '{"supported":[false],"reason":"x"}', '{"supported":"true","reason":"x"}',
+        '{"supported":true,"reason":""}', '{"supported":true,"supported":false,"reason":"x"}',
+        '{"supported":true,"reason":"x"', '{"supported":true,"reason":"x"} {}',
+        '{"supported":true,"category":"insufficient","reason":"x"}',
+    ):
+        verdict = parse_verdict(raw)
+        assert not verdict.supported
+        assert verdict.category == "malformed"
+
+
+def test_structured_verdict_categories():
+    import json
+    for category, supported in (("entailed", True), ("contradicted", False),
+                                ("insufficient", False), ("abstention", True)):
+        verdict = parse_verdict(json.dumps(dict(category=category, supported=supported,
+                                               reason="evidence")), require_category=True)
+        assert verdict.category == category
+        assert verdict.supported is supported
+    assert not parse_verdict('{"supported":true,"reason":"x"}', require_category=True).supported
+
+
+def test_structured_verifier_rejects_false_abstention_label():
+    from pokerag.llm.verify import QwenVerifier
+
+    class Model:
+        def complete(self, messages, **kwargs):
+            assert "false" in messages[-1]["content"]
+            return Completion(text='{"supported":true,"category":"abstention","reason":"x"}',
+                              prompt_tokens=1, completion_tokens=1)
+
+    verifier = QwenVerifier(Model(), "system", "{answer} {abstained}")
+    verdict = verifier.verify("q", Answer(text="Yes", cited_chunk_ids=(), abstained=False), [])
+    assert not verdict.supported
+    assert verdict.category == "malformed"

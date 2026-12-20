@@ -135,13 +135,14 @@ class PromptGenerator:
     base: QwenGenerator
     prompt_set: PromptSet
     use_evidence: bool
+    use_adapter: bool = True
 
     @property
     def system_text(self) -> str:
         return render_system(self.prompt_set)
 
     def complete(self, messages: Sequence[dict[str, str]], max_new_tokens: int | None = None):
-        return self.base.complete(messages, max_new_tokens=max_new_tokens)
+        return self.base.complete(messages, max_new_tokens=max_new_tokens, use_adapter=self.use_adapter)
 
     def messages(self, question: str, evidence: Sequence[Hit]) -> list[dict[str, str]]:
         return build_messages(
@@ -346,6 +347,7 @@ def build_effective_config(
                 "system_sha256": sha256_file(root / ladder.verifier.system_prompt),
                 "user_sha256": sha256_file(root / ladder.verifier.user_prompt),
                 "repair_sha256": sha256_file(root / ladder.verifier.repair_user_prompt),
+                **({"remote": ladder.verifier.remote.model_dump()} if ladder.verifier.remote is not None else {}),
             }
             if verifier and ladder.verifier is not None
             else {"enabled": False}
@@ -898,6 +900,7 @@ class GeneratorFactory:
             base=base_model,
             prompt_set=prompts,
             use_evidence=config.retrieval["mode"] != "off",
+            use_adapter=bool(config.adapter),
         )
         if config.tools:
             if tool_registry is None:
@@ -911,10 +914,17 @@ class GeneratorFactory:
         if config.verifier and config.verifier.get("enabled"):
             if self._ladder.verifier is None:
                 raise ValueError("config memakai verifier tetapi blok verifier tidak ada")
+            remote = self._ladder.verifier.remote
+            completion_model = base_model
+            if remote is not None:
+                from pokerag.llm.remote_verifier import ConsoleVerifierCompletion
+
+                completion_model = ConsoleVerifierCompletion(remote, self._root)
             verifier = QwenVerifier(
-                base_model,
+                completion_model,
                 (self._root / self._ladder.verifier.system_prompt).read_text(encoding="utf-8"),
                 (self._root / self._ladder.verifier.user_prompt).read_text(encoding="utf-8"),
+                max_new_tokens=remote.max_new_tokens if remote is not None else 256,
             )
             answerer = VerifyingGenerator(
                 answerer,  # type: ignore[arg-type]

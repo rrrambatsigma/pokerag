@@ -1,4 +1,4 @@
-import { MODE_LABEL, VARIANTS, modeFromSettings, variantDetail, variantMode } from '../lib/mode';
+import { MODE_LABEL, VARIANTTS, modeFromSettings, variantDetail, variantMode } from '../lib/mode';
 import { SNAPSHOT } from '../mock/data';
 import type {
   Generation,
@@ -17,7 +17,7 @@ interface SettingsPageProps {
   onChange: (patch: Partial<Settings>) => void;
 }
 
-const STRATEGIES: { value: Strategy; label: string }[] = [
+const STRATEGYES: { value: Strategy; label: string }[] = [
   { value: 'fixed', label: 'FIXED' },
   { value: 'heading', label: 'HEADING' },
   { value: 'hierarchical', label: 'HIERARCHICAL' },
@@ -58,8 +58,8 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
   const pinned = Boolean(health?.pinned);
   const variant = effectiveVariant ?? settings.variant;
   const effectiveMode = locked ? variantMode(variant) : mode;
-  const selectable = new Set(health?.selectable_variants ?? VARIANTS.map((item) => item.value));
-  const variants = VARIANTS.filter((item) => selectable.has(item.value));
+  const selectable = new Set(health?.selectable_variants ?? VARIANTTS.map((item) => item.value));
+  const variants = VARIANTTS.filter((item) => selectable.has(item.value));
 
   const setFilter = (patch: Partial<MetadataFilter>) => {
     const base: MetadataFilter = filter ?? { types: [], typeMode: 'any' };
@@ -81,17 +81,17 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
   return (
     <div className="win settings-shell">
       <div className="win-title">
-        <span>SETELAN</span>
+        <span>SETTINGS</span>
         <span />
       </div>
 
       <div className="settings">
         <div className="card blue">
-          <h3>MODE EKSPERIMEN</h3>
+          <h3>EXPERIMENT MODE</h3>
           <div className="body">
             {pinned ? (
               <p className="sub">
-                Varian dikunci oleh server: <b>{variant}</b>. Pilihan varian dinonaktifkan.
+                Server-pinned variant: <b>{variant}</b>. Variant switching is disabled.
               </p>
             ) : (
               <div className="chips" role="group" aria-label="Varian eksperimen">
@@ -101,37 +101,35 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
                     active={settings.variant === item.value}
                     onClick={() => onChange({ variant: item.value })}
                   >
-                    {item.value === 'B5' ? `${item.label} · PILOT SFT V1` : item.label}
+                    {item.label}
                   </PixelChip>
                 ))}
               </div>
             )}
             <div className="readout">
-              <span>VARIAN</span>
+              <span>VARIANT</span>
               <b>{variant}</b>
             </div>
             <p className="sub" style={{ margin: '8px 0 0' }}>
               {variantDetail(variant)}
             </p>
             <p className="warn" style={{ marginTop: 8 }}>
-              Retrieval, chunking, dan top-K mengikuti preset varian ini.
+              Retrieval, chunking and top-k follow the variant preset.
             </p>
-            {variant === 'B5' && (
+            {(variant === 'B5' || variant === 'B6') && (
               <p className="sub" style={{ marginTop: 8 }}>
-                B5 selalu pinned sebagai pilot SFT v1. Path adapter:{' '}
-                {health?.adapter_paths?.B5 ?? 'tidak dikonfigurasi'} ·{' '}
-                {health?.adapters_available?.B5 ? 'tersedia di disk' : 'tidak tersedia di disk'} ·{' '}
-                {health?.adapters_loaded?.includes('B5') ? 'aktif dimuat' : 'tidak dimuat pada proses ini'}.
+                PEFT adapter: {health?.adapters_available?.[variant] ? 'available on disk' : 'not available on disk'} ·{' '}
+                {health?.adapters_loaded?.includes(variant) ? 'loaded' : 'not loaded'}.
               </p>
             )}
             <div className="row">
               <span>
-                Rekam trace
-                <span className="sub">disimpan di memori, tidak di localStorage</span>
+                Record trace
+                <span className="sub">stored in memory, not localStorage</span>
               </span>
               <PixelSwitch
                 checked={settings.traceEnabled !== false}
-                label="Rekam trace eksekusi"
+                label="Record trace eksekusi"
                 onChange={(traceEnabled) => onChange({ traceEnabled })}
               />
             </div>
@@ -139,13 +137,13 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
         </div>
 
         <div className="card blue">
-          <h3>PENCARIAN</h3>
+          <h3>SEARCH</h3>
           <div className="body">
             {locked ? (
               <>
                 <div className="readout">
                   <span>MODE</span>
-                  <b>{effectiveMode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[effectiveMode]}</b>
+                  <b>{effectiveMode === 'off' ? 'NO RETRIEVAL' : MODE_LABEL[effectiveMode]}</b>
                 </div>
                 <p className="sub">
                   Mode dan strategi mengikuti ladder varian resmi. Kontrol manual hanya
@@ -161,7 +159,7 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
               </span>
               <PixelSwitch
                 checked={settings.dense}
-                label="Pencarian makna teks"
+                label="Semantic search"
                 onChange={(dense) => onChange({ dense })}
               />
             </div>
@@ -172,7 +170,7 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
               </span>
               <PixelSwitch
                 checked={settings.bm25}
-                label="Pencarian kata kunci"
+                label="Keyword search"
                 onChange={(bm25) => onChange({ bm25 })}
               />
             </div>
@@ -180,29 +178,29 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
               <span>MODE</span>
               <b>{MODE_LABEL[mode]}</b>
             </div>
-            {mode === 'off' && <div className="warn">Pilih minimal satu.</div>}
+            {mode === 'off' && <div className="warn">Select at least one.</div>}
               </>
             )}
           </div>
         </div>
 
         <div className="card green">
-          <h3>POTONGAN TEKS</h3>
+          <h3>CHUNKING</h3>
           <div className="body">
             {locked ? (
               <>
                 <div className="readout">
-                  <span>STRATEGI</span>
+                  <span>STRATEGY</span>
                   <b>{health?.strategy?.toUpperCase() ?? 'HEADING'}</b>
                 </div>
                 <p className="sub">
-                  Chunking dan budget sumber mengikuti ladder varian resmi.
+                  Chunking and evidence budget follow the variant preset.
                 </p>
               </>
             ) : (
               <>
                 <div className="chips" role="group" aria-label="Strategi chunking">
-                  {STRATEGIES.map((strategy) => (
+                  {STRATEGYES.map((strategy) => (
                     <PixelChip
                       key={strategy.value}
                       active={settings.strategy === strategy.value}
@@ -213,10 +211,10 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
                   ))}
                 </div>
                 <div className="row">
-                  <span>Jumlah sumber</span>
+                  <span>Evidence budget</span>
                   <PixelStepper
                     value={settings.topK}
-                    label="Jumlah sumber"
+                    label="Evidence budget"
                     onChange={(topK) => onChange({ topK })}
                   />
                 </div>
@@ -229,7 +227,7 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
           <div className="card orange">
             <h3>FILTER METADATA</h3>
             <div className="body">
-              <div className="sub">B3 · hanya hasil yang cocok</div>
+              <div className="sub">B3-B6: matching results only</div>
               <div className="chips filter-types" role="group" aria-label="Filter tipe">
                 {TYPES.map((type) => (
                   <PixelChip
@@ -259,7 +257,7 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
                 </div>
               </div>
               <div className="row">
-                <span>Generasi</span>
+                <span>Generation</span>
                 <div className="chips" role="group" aria-label="Filter generasi">
                   {GENERATIONS.map((generation) => (
                     <PixelChip
@@ -290,11 +288,11 @@ export function SettingsPage({ settings, health, effectiveVariant, onChange }: S
           <h3>DATA</h3>
           <div className="body">
             <div className="kv">
-              <span>Koleksi</span>
+              <span>Collection</span>
               <span>{SNAPSHOT.docs} Pokémon · Gen I–III</span>
               <span>Model</span>
               <span>{SNAPSHOT.model}</span>
-              <span>Indeks</span>
+              <span>Index</span>
               <span>{SNAPSHOT.indexVersion}</span>
             </div>
           </div>

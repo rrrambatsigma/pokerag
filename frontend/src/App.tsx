@@ -122,7 +122,7 @@ export default function App() {
 
       {importErrors.length > 0 && (
         <div className="trace-warning" role="alert">
-          Impor: {importErrors.join('; ')}
+          Import: {importErrors.join('; ')}
         </div>
       )}
 
@@ -185,7 +185,7 @@ export default function App() {
       {importChoices && (
         <div className="trace-import-overlay" role="dialog" aria-label="Pilih trace">
           <div className="trace-import-dialog">
-            <h3>Pilih trace dari {importChoices[0]?.source}</h3>
+            <h3>Select trace from {importChoices[0]?.source}</h3>
             <div className="trace-import-list">
               {importChoices.map((entry) => (
                 <button
@@ -200,7 +200,7 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <button className="btn" onClick={() => setImportChoices(null)}>Batal</button>
+            <button className="btn" onClick={() => setImportChoices(null)}>Cancel</button>
           </div>
         </div>
       )}

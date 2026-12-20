@@ -669,3 +669,23 @@ def test_b0_evidence_is_explicitly_skipped(tmp_path: Path) -> None:
     assert evidence["retrieval_status"] == "skipped"
     assert evidence["final_evidence"] == []
     assert evidence["index_version"] is None
+
+
+@pytest.mark.parametrize("repairs,abstained", [(0, False), (1, False), (1, True), (2, False)])
+def test_request_repair_count_matches_prediction(tmp_path, repairs, abstained):
+    class RepairGenerator(FakeGenerator):
+        def generate(self, question, evidence):
+            return replace(super().generate(question, evidence),
+                           repairs=repairs, abstained=abstained)
+
+    run_dir = run_variant(
+        ladder_path=LADDER, variant_name="B4",
+        queries_path=query_file(tmp_path), limit=1,
+        out_root=tmp_path / "runs", generator=RepairGenerator(), trace_enabled=True,
+        retriever=FakeRetriever(), reranker=FakeReranker(),
+    )
+    prediction = json.loads((run_dir / "predictions.jsonl").read_text().splitlines()[0])
+    request = json.loads((run_dir / "requests.jsonl").read_text().splitlines()[0])
+    trace = json.loads((run_dir / "traces.jsonl").read_text().splitlines()[0])
+    assert prediction["repairs"] == request["repairs"] == trace["answer"]["repairs"] == repairs
+    assert prediction["abstained"] == request["abstained"] == abstained

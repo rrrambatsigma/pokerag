@@ -1,0 +1,19 @@
+id: a1-chunking-v1
+title: A1 chunking with matched B3 reranking
+kind: generation
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: fixed, variant: B3, protocol: a1_chunking_final_v1, overrides: {strategy: fixed}}
+  - {id: hierarchical, variant: B3, protocol: a1_chunking_final_v1, overrides: {strategy: hierarchical}}
+seeds: [7, 17, 27]
+trace: "off"
+notes: Heading control from original Ladder Core B3. All conditions use B3 hybrid reranking. Heading-origin gold spans bias must be disclosed.

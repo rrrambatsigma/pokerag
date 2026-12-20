@@ -33,7 +33,7 @@ export function MessageBubble({ message, onOpenCitation, onInspect }: MessageBub
       <div className={`bubble bot ${message.pending ? 'pending' : 'done'}${message.error ? ' error' : ''}`.trim()}>
         <div className="speaker">POKéDEX</div>
         {message.pending ? (
-          <span className="dots" aria-label="Menyusun jawaban">
+          <span className="dots" aria-label="Generating answer">
             <i />
             <i />
             <i />

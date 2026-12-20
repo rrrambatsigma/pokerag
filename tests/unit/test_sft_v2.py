@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import pyarrow.parquet as pq
 
 from pokerag.sft import facts_v2
@@ -17,6 +18,8 @@ CORPUS = ROOT / "artifacts/corpus/pokerag-corpus-v2"
 
 
 def test_evolution_is_one_direct_edge_and_subject_bound() -> None:
+    if not (CORPUS / 'chunks/heading.parquet').is_file() or not (CORPUS / 'documents.parquet').is_file():
+        pytest.skip('Local corpus snapshot required')
     chunks = {}
     for row in pq.read_table(CORPUS / "chunks/heading.parquet").to_pylist():
         chunks.setdefault(row["doc_id"], []).append((json.loads(row["heading_path"]), row["text"] or ""))
@@ -34,6 +37,10 @@ def test_evolution_is_one_direct_edge_and_subject_bound() -> None:
 
 
 def test_v2_dataset_shape_and_final_gates() -> None:
+    required = [DATA / name for name in ('items.jsonl', 'examples.jsonl', 'train.jsonl', 'val.jsonl')]
+    required += [CORPUS / 'documents.parquet', CORPUS / 'chunks/heading.parquet', ROOT.parent / 'pokerag-annotator/data/queries.csv', ROOT / 'artifacts/complex/manifest.jsonl']
+    if not all(p.is_file() for p in required):
+        pytest.skip('Local SFT dataset, corpus and annotation artifacts required')
     items, train, val = load_dataset(DATA)
     assert len(items) == 100
     assert sum(1 for item in items if item.category.startswith("single_")) == 80

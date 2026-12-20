@@ -291,3 +291,15 @@ def test_conflicting_duplicate_judgment_is_invalidated() -> None:
     assert result["judged"] == 0
     assert result["duplicate_judgments"] == 1
     assert result["metrics"]["correct"] is None
+
+
+def test_metric_denominators_match_non_null_scores() -> None:
+    preds = [prediction("q1"), prediction("q2", abstained=True)]
+    judgments = [Judgment("q1", correct=True, execution_sha256="run-a", prediction_sha256=prediction_content_sha256(preds[0]))]
+    result = evaluate_generation([gold("q1"), gold("q2")], preds, judgments, execution_sha256="run-a")
+    denominators = result["metric_denominators"]
+    assert denominators["correct"] == 1
+    assert denominators["supported"] == 0
+    assert denominators["citation_precision"] == 2
+    assert denominators["citation_recall"] == 2
+    assert denominators["parametric_leak"] == 0

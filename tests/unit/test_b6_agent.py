@@ -308,6 +308,7 @@ def test_agent_auto_calls_a_tool_when_a_temporal_claim_is_unverified() -> None:
 
     assert result.tool_trace[0]["tool"] == "document_version"
     assert result.tool_trace[0]["trigger"] == "temporal_repair"
+    assert result.repairs == 0
     assert result.authorization_summary["calls"] == 1
     assert "revision 1001" in result.text
     assert "2026-11-01" in result.text
@@ -332,6 +333,7 @@ def test_agent_auto_calls_generation_check_from_question_intent() -> None:
 
     assert result.tool_trace[0]["tool"] == "generation_check"
     assert result.tool_trace[0]["trigger"] == "intent_repair"
+    assert result.repairs == 0
     assert result.authorization_summary["calls"] == 1
 
 

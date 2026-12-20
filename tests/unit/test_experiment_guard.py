@@ -344,3 +344,18 @@ def test_limit_change_cannot_inherit_authorization(tmp_path: Path, monkeypatch) 
     )
     assert report["ok"] is False
     assert any("authorization" in problem for problem in report["problems"])
+
+
+def test_snapshot_name_resolves_only_to_locked_id(tmp_path):
+    from pokerag.experiments.guard import _snapshot_matches
+
+    lock = {"snapshot": "digest", "snapshot_name": "corpus"}
+    manifest = tmp_path / "artifacts/raw/manifests/snapshot.json"
+    manifest.parent.mkdir(parents=True)
+    assert not _snapshot_matches("corpus", lock, tmp_path)
+    write_json(manifest, {"name": "corpus", "snapshot_id": "digest"})
+    assert _snapshot_matches("corpus", lock, tmp_path)
+    assert _snapshot_matches("digest", lock, tmp_path)
+    assert not _snapshot_matches("other", lock, tmp_path)
+    write_json(manifest, {"name": "corpus", "snapshot_id": "changed"})
+    assert not _snapshot_matches("corpus", lock, tmp_path)

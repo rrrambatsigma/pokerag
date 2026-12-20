@@ -8,6 +8,8 @@ second, stricter check: the chunk must also contain the cited passage.
 
 from __future__ import annotations
 
+from tqdm.auto import tqdm
+
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -106,6 +108,7 @@ def evaluate(
     doc_meta: Mapping[str, DocMeta] | None = None,
     rerank: Callable[[str, Sequence[Hit], int], Sequence[Hit]] | None = None,
     rerank_candidates: int = 20,
+    progress: bool = False,
 ) -> dict:
     """Run every query in every mode and aggregate the metrics.
 
@@ -122,7 +125,7 @@ def evaluate(
     results: dict[str, dict] = {}
     for mode in modes:
         per_query: list[dict] = []
-        for qrel in qrels:
+        for qrel in tqdm(qrels, desc=f"Retrieval {mode}", unit="query", disable=not progress, position=1, leave=False):
             filters = qrel.filters if apply_filters else None
             search_kwargs = {"filters": filters} if filters is not None else {}
             candidate_k = max(depth, rerank_candidates) if rerank is not None else depth

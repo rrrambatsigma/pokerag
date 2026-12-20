@@ -55,14 +55,14 @@ export function ChatPane({
       <div className="win-title">
         <span>CHAT</span>
         <span title={variantDetail(variant ?? settings.variant)}>
-          {variant ?? settings.variant} · {mode === 'off' ? 'TANPA RETRIEVAL' : MODE_LABEL[mode]} ·{' '}
+          {variant ?? settings.variant} · {mode === 'off' ? 'NO RETRIEVAL' : MODE_LABEL[mode]} ·{' '}
           {strategyLabel(settings.strategy)}
         </span>
       </div>
 
       {backendError && (
         <div className="backend-error" role="alert">
-          Backend tidak terhubung. Periksa /api/health sebelum mengirim pertanyaan.
+          Backend disconnected. Check /api/health before sending a question.
         </div>
       )}
 
@@ -76,9 +76,9 @@ export function ChatPane({
       <div className="messages" aria-live="polite">
         {messages.length === 0 ? (
           <div className="empty">
-            <p className="empty-title">Pertanyaan liar muncul!</p>
+            <p className="empty-title">A wild question appeared!</p>
             <p className="empty-copy">
-              Tulis pertanyaan di bawah, atau mulai dari salah satu contoh ini.
+              Ask a question or try one of these examples.
             </p>
             <div className="suggestions">
               {SUGGESTIONS.map((suggestion) => (

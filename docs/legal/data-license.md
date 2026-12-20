@@ -37,3 +37,7 @@
 
 Format: `Bulbapedia, CC BY-NC-SA 2.5, revision <revid>` — disimpan di kolom
 `attribution` setiap dokumen dan wajib muncul di UI saat evidence ditampilkan.
+
+## Final SFT distribution policy
+
+Fact-derived SFT payloads (pilot, v2 and reviewed v2) are retained locally for academic reproducibility. The final Git tree excludes their JSONL files. Mechanical overlap checks are not legal clearance. Historical commits still contain earlier payloads; removing files from the current tree does not revoke historical access. Keep repository access restricted until distribution clearance is established.

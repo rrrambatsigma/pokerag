@@ -49,7 +49,7 @@ from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.retrieval.types import MODES
 
 DEFAULT_CONFIG = "configs/retrieval.v2.yaml"
-DEFAULT_LADDER = "configs/ladder.yaml"
+DEFAULT_LADDER = "configs/ladder.cumulative.yaml"
 DEFAULT_QUERIES = "../pokerag-annotator/data/queries.csv"
 DEFAULT_POOL = "artifacts/pool"
 

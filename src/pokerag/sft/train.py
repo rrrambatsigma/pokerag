@@ -92,6 +92,7 @@ def _batch_loss(model, batch, device) -> tuple[float, int]:
 
 def run(args) -> dict:
     import torch
+    from tqdm.auto import tqdm
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
@@ -147,8 +148,8 @@ def run(args) -> dict:
 
     trainable = [parameter for parameter in model.parameters() if parameter.requires_grad]
     optimizer = torch.optim.AdamW(trainable, lr=args.lr)
-    total_params = sum(parameter.numel() for parameter in model.parameters())
-    trainable_params = sum(parameter.numel() for parameter in trainable)
+    stored_param_elements = sum(parameter.numel() for parameter in model.parameters())
+    trainable_params, total_params = model.get_nb_trainable_parameters()
 
     order = list(range(len(train_data)))
     optimizer_steps = 0
@@ -157,7 +158,8 @@ def run(args) -> dict:
         model.train()
         epoch_loss, epoch_tokens = 0.0, 0
         random.Random(args.seed * 1000 + epoch).shuffle(order)
-        for position, index in enumerate(order):
+        progress = tqdm(order, desc=f"Epoch {epoch + 1}/{args.epochs} train", unit="example", dynamic_ncols=True)
+        for position, index in enumerate(progress):
             ids, labels = train_data[index]
             batch = collate([(ids, labels)], tokenizer.pad_token_id)
             moved = {key: value.to(device) for key, value in batch.items()}
@@ -165,8 +167,9 @@ def run(args) -> dict:
             tokens = int((moved["labels"] != -100).sum())
             loss = out.loss
             (loss / args.grad_accum).backward()
-            epoch_loss += float(loss) * tokens
+            epoch_loss += loss.detach().item() * tokens
             epoch_tokens += tokens
+            progress.set_postfix(loss=f"{epoch_loss / max(epoch_tokens, 1):.5f}")
 
             if (position + 1) % args.grad_accum == 0:
                 optimizer.step()
@@ -175,10 +178,12 @@ def run(args) -> dict:
 
         optimizer.step()
         optimizer.zero_grad(set_to_none=True)
+        if len(order) % args.grad_accum:
+            optimizer_steps += 1
 
         model.eval()
         val_loss, val_tokens = 0.0, 0
-        for ids, labels in val_data:
+        for ids, labels in tqdm(val_data, desc=f"Epoch {epoch + 1}/{args.epochs} val", unit="example", dynamic_ncols=True):
             loss_sum, tokens = _batch_loss(
                 model, collate([(ids, labels)], tokenizer.pad_token_id), device
             )
@@ -216,6 +221,8 @@ def run(args) -> dict:
         "n_train": len(train_data),
         "n_val": len(val_data),
         "total_params": total_params,
+        "stored_param_elements": stored_param_elements,
+        "parameter_count_method": "peft.get_nb_trainable_parameters",
         "trainable_params": trainable_params,
         "trainable_ratio": round(trainable_params / total_params, 6),
         "history": history,
