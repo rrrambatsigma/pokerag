@@ -192,7 +192,7 @@ def create_app(
     variant_name: str | None = None,
     variant_engine=None,
     ladder: Ladder | None = None,
-    ladder_path: str | Path = "configs/ladder.yaml",
+    ladder_path: str | Path = "configs/ladder.cumulative.yaml",
     device: str | None = None,
     reranker_device: str | None = None,
     load_in_4bit: bool = False,

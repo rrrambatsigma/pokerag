@@ -10,7 +10,7 @@ from pokerag.llm.runner import run_variant
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pokerag-generate", description=__doc__)
-    parser.add_argument("--ladder", default="configs/ladder.yaml")
+    parser.add_argument("--ladder", default="configs/ladder.cumulative.yaml")
     parser.add_argument("--variant", required=True, help="B0 sampai B6")
     parser.add_argument("--queries", required=True, help="CSV atau JSON query set")
     parser.add_argument("--run-index", type=int, default=0, help="indeks seed (0..2)")

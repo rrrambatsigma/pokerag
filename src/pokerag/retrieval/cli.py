@@ -244,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     evaluate_parser.add_argument(
         "--ladder",
-        default="configs/ladder.yaml",
+        default="configs/ladder.cumulative.yaml",
         help="sumber konfigurasi reranker",
     )
     evaluate_parser.add_argument(
