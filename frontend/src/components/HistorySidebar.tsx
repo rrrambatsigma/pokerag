@@ -28,13 +28,13 @@ export function HistorySidebar({
         <button
           type="button"
           className="backdrop only-mobile"
-          aria-label="Tutup riwayat"
+          aria-label="Close riwayat"
           onClick={onClose}
         />
       )}
       <aside className={`win side ${open ? 'open' : ''}`.trim()}>
         <div className="win-title">
-          <span>RIWAYAT</span>
+          <span>HISTORY</span>
           <span>{conversations.length}</span>
         </div>
 
@@ -65,7 +65,7 @@ export function HistorySidebar({
                 <button
                   type="button"
                   className="thread-del"
-                  aria-label={`Hapus ${conversation.title}`}
+                  aria-label={`Delete ${conversation.title}`}
                   onClick={() => onDelete(conversation.id)}
                 >
                   ×

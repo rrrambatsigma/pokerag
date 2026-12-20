@@ -11,7 +11,7 @@ export function emptyConversation(): Conversation {
   const now = Date.now();
   return {
     id: newId(),
-    title: 'Chat baru',
+    title: 'New chat',
     createdAt: now,
     updatedAt: now,
     messages: [],

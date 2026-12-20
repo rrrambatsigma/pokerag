@@ -22,7 +22,7 @@ export function wikiUrl(title: string): string {
 }
 
 export const SUGGESTIONS = [
-  'Kemampuan Charizard',
-  'Evolusi Eevee',
-  'Tipe Galarian Zapdos',
+  'What does Eevee evolve into?',
+  'What type is Charizard?',
+  'Do Golbat and Butterfree share the same Egg Group, and how do their types differ?',
 ];

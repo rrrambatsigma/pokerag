@@ -107,7 +107,7 @@ export function useChatStore() {
             : {
                 ...conversation,
                 title:
-                  conversation.messages.length === 0 && conversation.title === 'Chat baru'
+                  conversation.messages.length === 0 && conversation.title === 'New chat'
                     ? titleFromText(trimmed)
                     : conversation.title,
                 updatedAt: now,

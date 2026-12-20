@@ -31,7 +31,7 @@ export function SourceModal({ citation, onClose }: SourceModalProps) {
       >
         <div className="win-title">
           <span>POKéDEX ENTRY</span>
-          <button ref={closeRef} type="button" className="close" onClick={onClose} aria-label="Tutup">
+          <button ref={closeRef} type="button" className="close" onClick={onClose} aria-label="Close">
             ×
           </button>
         </div>
@@ -57,7 +57,7 @@ export function SourceModal({ citation, onClose }: SourceModalProps) {
           <blockquote className="excerpt">{citation.excerpt}</blockquote>
 
           <div className="kv">
-            <span>Skor</span>
+            <span>Score</span>
             <span>{percent(citation.score)}%</span>
             <span>Chunk</span>
             <span>{citation.chunkId}</span>

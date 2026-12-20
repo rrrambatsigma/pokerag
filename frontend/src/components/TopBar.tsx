@@ -25,12 +25,12 @@ export function TopBar({
         POKéRAG
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Bagian aplikasi">
+      <div className="tabs" role="tablist" aria-label="Application sections">
         {([
           ['chat', 'CHAT'],
           ['inspector', 'INSPECTOR'],
           ['compare', 'COMPARE'],
-          ['settings', 'SETELAN'],
+          ['settings', 'SETTINGS'],
         ] as const).map(([value, label]) => (
           <button
             key={value}
@@ -47,7 +47,7 @@ export function TopBar({
 
       {tab === 'chat' && (
         <button type="button" className="btn blue only-mobile" onClick={onOpenHistory}>
-          RIWAYAT
+          HISTORY
         </button>
       )}
 

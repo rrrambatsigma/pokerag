@@ -4,9 +4,9 @@ export function dateLabel(timestamp: number): string {
   const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const day = 86_400_000;
 
-  if (timestamp >= startOfToday) return 'Hari ini';
-  if (timestamp >= startOfToday - day) return 'Kemarin';
-  return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+  if (timestamp >= startOfToday) return 'Today';
+  if (timestamp >= startOfToday - day) return 'Yesterday';
+  return date.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
 }
 
 export function padDex(dex: number): string {

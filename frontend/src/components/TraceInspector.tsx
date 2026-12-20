@@ -34,17 +34,17 @@ function CandidateTable({
     <div className="trace-table-wrap">
       <div className="trace-table-head">
         <strong>{title}</strong>
-        <span>{rows == null ? 'not recorded' : `${rows.length} baris`}</span>
+        <span>{rows == null ? 'not recorded' : `${rows.length} rows`}</span>
         {onLoadText && rows != null && rows.length > 0 && (
           <button className="btn small" onClick={() => onLoadText(rows.map((item) => item.chunk_id))}>
-            Muat teks
+            Load text
           </button>
         )}
       </div>
       {rows == null ? (
         <p className="trace-empty">not recorded</p>
       ) : rows.length === 0 ? (
-        <p className="trace-empty">0 hasil</p>
+        <p className="trace-empty">0 results</p>
       ) : (
         <div className="trace-table-scroll">
           <table className="trace-table">
@@ -54,7 +54,7 @@ function CandidateTable({
                 <th>chunk</th>
                 <th>{scoreLabel}</th>
                 {showDelta && <th>rank</th>}
-                {rows[0]?.contributions && <th>kontribusi</th>}
+                {rows[0]?.contributions && <th>contribution</th>}
               </tr>
             </thead>
             <tbody>
@@ -110,7 +110,7 @@ function AttemptView({
         <span>duration</span>
         <b>{formatMs(attempt.timing?.duration_ms)}</b>
       </div>
-      {attempt.subqueries.length === 0 && <p className="trace-empty">subquery tidak terekam</p>}
+      {attempt.subqueries.length === 0 && <p className="trace-empty">subquery not recorded</p>}
       {attempt.subqueries.map((subquery) => (
         <details key={subquery.subquery_id} className="trace-details" open>
           <summary>
@@ -135,7 +135,7 @@ function AttemptView({
             </div>
           )}
           <CandidateTable title="RRF penuh" rows={subquery.fused_full ?? []} scoreLabel="rrf" onLoadText={onLoadText} />
-          <CandidateTable title="RRF terpilih" rows={subquery.fused_selected ?? []} scoreLabel="rrf" />
+          <CandidateTable title="Selected RRF candidates" rows={subquery.fused_selected ?? []} scoreLabel="rrf" />
         </details>
       ))}
       {attempt.rerank ? (
@@ -151,10 +151,10 @@ function AttemptView({
             showDelta={changes}
             onLoadText={onLoadText}
           />
-          <CandidateTable title="Evidence terpilih" rows={attempt.rerank.selected} scoreLabel="cross-encoder" />
+          <CandidateTable title="Selected evidence" rows={attempt.rerank.selected} scoreLabel="cross-encoder" />
         </>
       ) : (
-        <p className="trace-empty">rerank tidak dijalankan</p>
+        <p className="trace-empty">reranking skipped</p>
       )}
       <div className="trace-kv">
         <span>sufficiency</span>
@@ -163,8 +163,8 @@ function AttemptView({
         <b>{attempt.threshold == null ? 'not recorded' : attempt.threshold.toFixed(2)}</b>
         <span>retry</span>
         <b>{attempt.retry_triggered == null ? 'not recorded' : attempt.retry_triggered ? 'ya' : 'tidak'}</b>
-        <span>kandidat baru</span>
-        <b>{attempt.retry_new_candidates == null ? 'not recorded' : attempt.retry_new_candidates.length === 0 ? 'tidak ada' : attempt.retry_new_candidates.join(', ')}</b>
+        <span>new candidates</span>
+        <b>{attempt.retry_new_candidates == null ? 'not recorded' : attempt.retry_new_candidates.length === 0 ? 'none' : attempt.retry_new_candidates.join(', ')}</b>
       </div>
       <CandidateTable title="Final evidence" rows={attempt.final_evidence} onLoadText={onLoadText} />
     </div>
@@ -195,11 +195,11 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
   if (!trace) {
     return (
       <div className="win trace-inspector">
-        <div className="win-title"><span>INSPECTOR</span><span>belum ada trace</span></div>
+        <div className="win-title"><span>INSPECTOR</span><span>no trace yet</span></div>
         <div className="trace-empty">
-          {error ?? 'Kirim pertanyaan di Chat atau impor trace JSON/JSONL.'}
+          {error ?? 'Ask a question in Chat or import a JSON/JSONL trace.'}
           <label className="btn primary import-button">
-            Impor trace
+            Import trace
             <input type="file" accept=".json,.jsonl" onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) onImport(file);
@@ -291,9 +291,9 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
         <span>{trace.canonical ? 'ladder conforming' : 'overridden'}</span>
         <span>active {formatMs(timing.active)}</span>
         <span>wall {formatMs(timing.wall)}</span>
-        <button className="btn small" onClick={() => downloadTrace(trace)}>Unduh JSON</button>
+        <button className="btn small" onClick={() => downloadTrace(trace)}>Download JSON</button>
         <label className="btn small import-button">
-          Impor
+          Import
           <input type="file" accept=".json,.jsonl" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) onImport(file);
@@ -306,10 +306,10 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
       ))}
       {instrumentationErrors.length > 0 && (
         <div className="trace-warning">
-          Instrumentasi: {instrumentationErrors.join('; ')}
+          Instrumentation: {instrumentationErrors.join('; ')}
         </div>
       )}
-      {trace.error && <div className="trace-warning">Error eksekusi: {trace.error}</div>}
+      {trace.error && <div className="trace-warning">Execution error: {trace.error}</div>}
 
       <div className="trace-timeline" role="list" aria-label="Timeline stage">
         {trace.events.map((event) => (
@@ -322,12 +322,12 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
       </div>
 
       <div className="tabs trace-tabs">
-        {sectionButton('overview', 'Ringkasan')}
+        {sectionButton('overview', 'Overview')}
         {sectionButton('retrieval', 'Retrieval')}
         {sectionButton('generation', 'Generation')}
         {sectionButton('tools', `Tools ${toolCalls?.length ?? 0}`)}
-        {sectionButton('verification', `Verifikasi ${verificationAttempts.length}`)}
-        {sectionButton('config', 'Konfigurasi')}
+        {sectionButton('verification', `Verification ${verificationAttempts.length}`)}
+        {sectionButton('config', 'Configuration')}
         {sectionButton('raw', 'Raw JSON')}
       </div>
 
@@ -335,7 +335,15 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
         {section === 'overview' && (
           <div className="trace-stack">
             <div className="trace-card">
-              <h3>Stage</h3>
+              <h3>Execution pipeline</h3>
+              <div className="trace-metrics">
+              {[
+                ['Active latency', formatMs(timing.active)],
+                ['Input tokens', trace.answer?.prompt_tokens ?? 'Not recorded'],
+                ['Output tokens', trace.answer?.completion_tokens ?? 'Not recorded'],
+                ['Peak VRAM (MiB)', resourceSamples.length ? (Math.max(...resourceSamples.map(s => Number(s.cuda_peak_allocated_mb ?? 0))) || 'Not recorded') : 'Not recorded'],
+              ].map(([label, value]) => <div className="trace-metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+              </div>
               <div className="stage-matrix">
                 {stageMatrix(trace).map((stage) => (
                   <span key={stage.name} className={`trace-status ${stage.status}`}>
@@ -345,17 +353,17 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
               </div>
             </div>
             <div className="trace-card">
-              <h3>Jawaban</h3>
+              <h3>Answer</h3>
               <p className="trace-answer">{trace.answer?.text ?? 'not recorded'}</p>
               <div className="trace-kv">
                 <span>abstain</span><b>{trace.answer?.abstained == null ? 'not recorded' : String(trace.answer.abstained)}</b>
-                <span>verified</span><b>{trace.answer?.verified == null ? 'not recorded' : String(trace.answer.verified)}</b>
+                <span>Internal verifier accepted (not a factual guarantee)</span><b>{trace.answer?.verified == null ? 'not recorded' : String(trace.answer.verified)}</b>
                 <span>repairs</span><b>{trace.answer?.repairs ?? 'not recorded'}</b>
                 <span>token</span><b>{formatTokens(trace.answer?.prompt_tokens, trace.answer?.completion_tokens)}</b>
               </div>
             </div>
             <div className="trace-card">
-              <h3>Sitasi</h3>
+              <h3>Citations</h3>
               {trace.citations_detail == null ? (
                 <p className="trace-empty">not recorded</p>
               ) : (
@@ -364,12 +372,12 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
                     const entries = trace.citations_detail?.[key];
                     return (
                       <div key={key}>
-                        <strong>{key}</strong>
-                        <p className="mono">
+                        <strong>{({retrieved: "Retrieved passages", model: "Model citations", display_fallback: "Fallback citations"})[key]}</strong><div className="trace-evidence-count">{entries?.length ?? "Not recorded"}</div>
+                        <details><summary>Chunk identifiers</summary><p className="mono">
                           {entries == null
                             ? 'not recorded'
-                            : entries.map((item) => item.chunk_id).join(', ') || '0 hasil'}
-                        </p>
+                            : entries.map((item) => item.chunk_id).join(', ') || '0 results'}
+                        </p></details>
                       </div>
                     );
                   })}
@@ -377,7 +385,7 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
               )}
             </div>
             <div className="trace-card">
-              <h3>Timing dan resource</h3>
+              <h3>Timing and resources</h3>
               <div className="trace-kv">
                 <span>active</span><b>{formatMs(timing.active)}</b>
                 <span>wall</span><b>{formatMs(timing.wall)}</b>
@@ -412,7 +420,7 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
                 </button>
               ))}
             </div>
-            {attempt ? <AttemptView attempt={attempt} onLoadText={loadText} /> : <p className="trace-empty">retrieval tidak terekam</p>}
+            {attempt ? <AttemptView attempt={attempt} onLoadText={loadText} /> : <p className="trace-empty">retrieval not recorded</p>}
             {chunkMeta && (
               <div className="trace-filter">
                 <span>identitas {chunkMeta.identity}</span>
@@ -424,12 +432,12 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
             )}
             {Object.keys(chunks).length > 0 && (
               <div className="trace-card">
-                <h3>Teks passage</h3>
+                <h3>Passage text</h3>
                 {Object.values(chunks).map((chunk) => (
                   <details key={chunk.chunk_id} className="trace-details">
                     <summary>{chunk.chunk_id} · {chunk.doc_id} · [{chunk.heading_path.join(' › ')}]</summary>
                     <p className="trace-passage">{chunk.text}</p>
-                    {chunk.url && <a href={chunk.url} target="_blank" rel="noreferrer">sumber</a>}
+                    {chunk.url && <a href={chunk.url} target="_blank" rel="noreferrer">Source</a>}
                   </details>
                 ))}
               </div>
@@ -526,8 +534,8 @@ export function TraceInspector({ trace, warnings, onImport, error }: TraceInspec
               <div className="trace-kv">
                 <span>variant</span><b>{String((trace.effective_config as { variant?: string }).variant ?? trace.variant)}</b>
                 <span>model</span><b>{config.model?.model_id ?? 'not recorded'}</b>
-                <span>adapter</span><b>{config.adapter?.path ?? 'tidak ada'}</b>
-                <span>tools</span><b>{(config.tools ?? []).join(', ') || 'tidak ada'}</b>
+                <span>adapter</span><b>{config.adapter?.path ?? 'none'}</b>
+                <span>tools</span><b>{(config.tools ?? []).join(', ') || 'none'}</b>
                 <span>verifier</span><b>{String(config.verifier?.enabled ?? 'not recorded')}</b>
               </div>
               <pre className="trace-pre">{JSON.stringify(trace.effective_config, null, 2)}</pre>

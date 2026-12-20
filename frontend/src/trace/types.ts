@@ -186,7 +186,7 @@ export interface ParsedTrace {
   warnings: string[];
 }
 
-export interface TraceImportResult {
+export interface TraceImporttResult {
   traces: ParsedTrace[];
   errors: string[];
   source: string;

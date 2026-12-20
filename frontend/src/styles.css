@@ -1551,3 +1551,15 @@ input {
 .trace-status.stopped { background: #f2efe4; border-style: dashed; }
 .trace-status.aborted { background: #fdf1ef; border-color: var(--red); border-style: dashed; }
 .trace-status.done { background: #eef8f1; border-color: #2f8f52; }
+
+.trace-card { padding: 16px; border-width: 1px; }
+.trace-card h3 { font-size: 14px; margin-bottom: 12px; }
+.trace-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); gap: 10px; margin-bottom: 16px; }
+.trace-metric { background: rgba(255,255,255,.55); border: 1px solid var(--ink3); padding: 12px; display: grid; gap: 6px; }
+.trace-metric span { font-size: 12px; color: var(--ink3); }
+.trace-metric strong,.trace-evidence-count { font-size: 23px; font-variant-numeric: tabular-nums; }
+.trace-answer,.trace-passage { font-family: system-ui,sans-serif; font-size: 15px; line-height: 1.65; }
+.trace-kv { font-size: 12px; }
+.citation-columns { gap: 16px; }
+.trace-card details { overflow-wrap: anywhere; }
+.stage-matrix { gap: 8px; }

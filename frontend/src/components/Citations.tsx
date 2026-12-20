@@ -17,7 +17,7 @@ export function SourceList({ citations, onOpen }: SourceListProps) {
           type="button"
           className="src"
           onClick={() => onOpen(citation)}
-          aria-label={`Buka sumber ${citation.n}: ${citation.title}`}
+          aria-label={`Open source ${citation.n}: ${citation.title}`}
         >
           <span className={`num ${index % 2 === 1 ? 'o' : ''}`.trim()}>{citation.n}</span>
           <span className="src-main">
