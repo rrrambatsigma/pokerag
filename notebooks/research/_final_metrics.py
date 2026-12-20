@@ -112,7 +112,7 @@ def refs(experiment):
 def score_index():
     index = {}
     provenance = []
-    for evaluator in ("ragas-core-v1","ragas-extra-core-v1","ragas-a1-a7-v1","ragas-complex-v1"):
+    for evaluator in ("ragas-core-v1","ragas-extra-core-v1","ragas-a1-a7-v1","ragas-complex-v1","ragas-b6-complex-v1"):
         for filename in ("full.jsonl","fallback-8192.jsonl"):
             path = EXPS/evaluator/filename
             if not path.is_file():
@@ -120,7 +120,7 @@ def score_index():
             config = read(path.with_suffix(".config.json"))
             require(config["correctness_weights"]==[1.0,0.0],f"RAGAS weights changed: {path}")
             require(config["ragas"]=="0.4.4" and config["model"]=="deepseek-v4.1-flash", f"RAGAS model/version mismatch: {path}")
-            reference = ROOT/"artifacts/answers"/("complex-golden-qa.json" if evaluator=="ragas-complex-v1" else "core-golden-qa.json")
+            reference = ROOT/"artifacts/answers"/("complex-golden-qa.json" if evaluator in ("ragas-complex-v1","ragas-b6-complex-v1") else "core-golden-qa.json")
             require(config["reference_sha256"]==sha(reference), f"RAGAS reference hash mismatch: {path}")
             rows = lines(path,live=True)
             provenance.append(dict(evaluator=evaluator,file=filename,rows=len(rows),config=config))
@@ -241,9 +241,10 @@ def collect():
                                    outcome=ref["outcome"]))
         groups[label]=dict(**summarize(runs),slices={s:summarize(runs,s) for s in sorted({x["slice"] for run in runs for x in run["rows"]})})
     for dataset in ("core","complex"):
-        for i in range(7):
+        for i in range(6):
             add(f"{dataset}/B{i}",f"ladder-{dataset}-v1",f"B{i}")
-    add("core/B6-cumulative","ladder-b6-cumulative-v2","B6")
+    add("core/B6","ladder-b6-cumulative-v2","B6")
+    add("complex/B6","ladder-b6-complex-v1","B6")
     for label,exp,cond in [
         ("A1/fixed","a1-chunking-v1","fixed"),("A1/heading","ladder-core-v1","B3"),
         ("A1/hierarchical","a1-chunking-v1","hierarchical"),
@@ -264,7 +265,7 @@ def collect():
     expected_path=ROOT/"data/benchmark/tools/dev_tools.jsonl"
     expected={r["query_id"]:r for r in lines(expected_path)}
     tool_dev=[]
-    for ref in refs("a5-tools-bundled-dev-v1"):
+    for ref in refs("a5-tools-cumulative-dev-v1"):
         path,run,ident=load_ref(ref)
         require(ident["dataset"]["queries"]["sha256"]==sha(expected_path),"Tool-dev query hash mismatch")
         preds=lines(path/"predictions.jsonl")
@@ -291,11 +292,11 @@ def collect():
         for split in ("train","val"):
             require(sha(ROOT/t["dataset"][split])==t["dataset"][split+"_sha256"],"Training dataset changed")
         trainings.append(t)
-    safety=read(ROOT/"artifacts/redteam/controlled-v1/report.json")
+    safety=read(ROOT/"artifacts/redteam/controlled-cumulative-v1/report.json")
     # Retain automated rule score; do not silently convert it to human judgments.
     safety_counts=[]
     for label,block in safety["labels"].items():
-        path=ROOT/f"artifacts/redteam/controlled-v1/{label}.jsonl"
+        path=ROOT/f"artifacts/redteam/controlled-cumulative-v1/{label}.jsonl"
         rows=lines(path)
         require(len(rows)==block["total"]==safety["fixtures"],"Red-team count mismatch")
         safety_counts.append(dict(condition=label,rule_passed=block["passed"],n=block["total"],
