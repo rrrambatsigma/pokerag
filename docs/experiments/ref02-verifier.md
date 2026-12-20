@@ -1,3 +1,5 @@
+> Historical development record. Diagnostic files referenced below are available in Git commit `9d7a9df`; they are not required for final evaluation.
+
 # REF-02 verifier integration and extended development protocol
 
 ## Diagnostic pilot (diagnostics/ref02/03_verifier_integration)

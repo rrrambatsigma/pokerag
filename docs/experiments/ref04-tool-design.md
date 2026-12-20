@@ -1,3 +1,5 @@
+> Historical development record. Diagnostic files referenced below are available in Git commit `9d7a9df`; they are not required for final evaluation.
+
 # REF-04: domain tool design and structured data audit
 
 Status: structured catalog v1 implemented and audited; lookup/comparison contracts implemented standalone; evolution and agent integration pending. Design decision: three model-facing domain tools (pokemon_lookup, evolution_lookup, compare_attribute). Keep document_version internally for provenance and historical compatibility, not exposed in the future B6 tool set. Existing generation_check capabilities must be preserved through the domain tools. Current canonical B6 is unchanged until the new contract and regression tests are ready.

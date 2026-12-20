@@ -1,3 +1,5 @@
+> Historical development record. Diagnostic files referenced below are available in Git commit `9d7a9df`; they are not required for final evaluation.
+
 # REF-03: evidence sufficiency screening
 
 Status: diagnostic refinement closed; retain S0. ADR-0025 remains in force.
