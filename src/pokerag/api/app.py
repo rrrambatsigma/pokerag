@@ -300,13 +300,15 @@ def create_app(
             and app.state.effective.adapter.get("path")
         ):
             adapters_loaded.append(app.state.variant)
+        if app.state.variant_engine is not None:
+            adapters_loaded = [name for name in app.state.variant_engine.variant_names() if name in adapter_paths]
         return HealthResponse(
             status="ok",
             snapshot=cfg.index_config().snapshot,
             index_version=retriever.index_version,
             strategy=retriever.strategy,
             collection=retriever.collection,
-            generator="qwen-b0-b4" if app.state.variant_engine is not None else gen.name,
+            generator="qwen-shared" if app.state.variant_engine is not None else gen.name,
             variant=app.state.variant,
             modes=list(MODES),
             tools=list(app.state.tools),

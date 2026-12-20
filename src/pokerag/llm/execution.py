@@ -135,13 +135,14 @@ class PromptGenerator:
     base: QwenGenerator
     prompt_set: PromptSet
     use_evidence: bool
+    use_adapter: bool = True
 
     @property
     def system_text(self) -> str:
         return render_system(self.prompt_set)
 
     def complete(self, messages: Sequence[dict[str, str]], max_new_tokens: int | None = None):
-        return self.base.complete(messages, max_new_tokens=max_new_tokens)
+        return self.base.complete(messages, max_new_tokens=max_new_tokens, use_adapter=self.use_adapter)
 
     def messages(self, question: str, evidence: Sequence[Hit]) -> list[dict[str, str]]:
         return build_messages(
@@ -899,6 +900,7 @@ class GeneratorFactory:
             base=base_model,
             prompt_set=prompts,
             use_evidence=config.retrieval["mode"] != "off",
+            use_adapter=bool(config.adapter),
         )
         if config.tools:
             if tool_registry is None:

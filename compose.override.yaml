@@ -1,0 +1,7 @@
+services:
+  backend:
+    environment:
+      PYTHONPATH: /app/src
+    volumes:
+      - ./src:/app/src:ro
+      - ./configs:/app/configs:ro

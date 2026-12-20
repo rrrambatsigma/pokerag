@@ -23,7 +23,7 @@ from pokerag.retrieval.rerank import CrossEncoderReranker
 from pokerag.tools.catalog import load_document_catalog
 from pokerag.tools.registry import build_registry
 
-DEFAULT_LADDER = "configs/ladder.yaml"
+DEFAULT_LADDER = "configs/ladder.cumulative.yaml"
 DEFAULT_SERVE_CONFIG = "configs/retrieval.serve.yaml"
 LOGGER = get_logger("pokerag.api")
 
@@ -58,7 +58,13 @@ def build_app(args: argparse.Namespace):
         retrieval_config_path=args.config,
     )
     try:
-        base, _adapter_path = factory.build_base(config, prompts)
+        load_config = config
+        if not args.pinned and not config.adapter:
+            try:
+                load_config = build_effective_config(ladder=ladder, variant_name='B5', retrieval=retrieval_cfg, root=root, prompts=factory.prompt_set('B5'), seed=seed, device=args.device, load_in_4bit=args.load_in_4bit, reranker_device=args.reranker_device)
+            except FileNotFoundError:
+                LOGGER.warning('PEFT adapter unavailable; adapter variants disabled')
+        base, _adapter_path = factory.build_base(load_config, prompts)
     except FileNotFoundError as error:
         raise SystemExit(str(error)) from error
 
