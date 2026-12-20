@@ -1,0 +1,146 @@
+{
+  "authorized": false,
+  "datasets": {
+    "complex": {
+      "addendum_diagnostics": [],
+      "counts": {
+        "answerable": 17,
+        "gold_docs": 43,
+        "gold_spans": 103,
+        "levels": {
+          "1": 65,
+          "2": 38
+        },
+        "queries": 20,
+        "skipped": 0,
+        "unanswerable": 3
+      },
+      "mode": "complex",
+      "problems": [],
+      "qrels_path": "data/benchmark/qrels/test-complex.jsonl",
+      "qrels_sha256": "aefaed349cb06fc2508a0bd21b2626bc867014a2755ed6e6efe3c9ad936e8c6d",
+      "queries_path": "../pokerag-annotator/data/complex-queries.csv",
+      "queries_sha256": "091b88258e6a82b2b8ec56489c9c39db9255e7fd4dd36a93d618683e8a7a613c"
+    },
+    "complex-pool": {
+      "addendum_diagnostics": [],
+      "counts": {
+        "answerable": 17,
+        "gold_docs": 38,
+        "gold_spans": 91,
+        "levels": {
+          "1": 63,
+          "2": 28
+        },
+        "queries": 20,
+        "skipped": 1,
+        "unanswerable": 3
+      },
+      "mode": "complex-pool",
+      "problems": [],
+      "qrels_path": "data/benchmark/qrels/test-complex-pool.jsonl",
+      "qrels_sha256": "ecd213e92b0bf96e8b6278a3135fa3961632a526d087d4c651659864f67af6d2",
+      "queries_path": "../pokerag-annotator/data/complex-queries.csv",
+      "queries_sha256": "091b88258e6a82b2b8ec56489c9c39db9255e7fd4dd36a93d618683e8a7a613c"
+    },
+    "core-augmented": {
+      "addendum_diagnostics": [],
+      "counts": {
+        "answerable": 85,
+        "gold_docs": 120,
+        "gold_spans": 212,
+        "levels": {
+          "1": 130,
+          "2": 82
+        },
+        "queries": 100,
+        "skipped": 0,
+        "unanswerable": 15
+      },
+      "mode": "core-augmented",
+      "problems": [],
+      "qrels_path": "data/benchmark/qrels/test-core.jsonl",
+      "qrels_sha256": "4dfb21996cfea92049f7be06dca638fe7208b68ca0ac48209a25eaca76418bae",
+      "queries_path": "../pokerag-annotator/data/queries.csv",
+      "queries_sha256": "a3d2e7647696c080c3243ab8a69b293c81079868d6542bd7b766978c8a42f04a"
+    },
+    "core-pool": {
+      "addendum_diagnostics": [],
+      "counts": {
+        "answerable": 85,
+        "gold_docs": 106,
+        "gold_spans": 195,
+        "levels": {
+          "1": 113,
+          "2": 82
+        },
+        "queries": 100,
+        "skipped": 2,
+        "unanswerable": 15
+      },
+      "mode": "core-pool",
+      "problems": [],
+      "qrels_path": "data/benchmark/qrels/test-core-pool.jsonl",
+      "qrels_sha256": "d1af30a24056dabd657af8a2502a27e548931a9801b0da90f7ee8ae56e79fd7f",
+      "queries_path": "../pokerag-annotator/data/queries.csv",
+      "queries_sha256": "a3d2e7647696c080c3243ab8a69b293c81079868d6542bd7b766978c8a42f04a"
+    }
+  },
+  "format": "pokerag-benchmark-lock-v1",
+  "index_versions": {
+    "fixed": "75f6330e7f014650e616eef24e54d29141d2a7cbac8cfe635a255fd381f90775",
+    "heading": "fa5a8dafad1e7535fa5cdfc0fecb23f8a619e30c4f45cf13f1239eba67063832",
+    "hierarchical": "6df736f91d348d75bbdc821e0c73c6199e588340eadcf6f17cb606272b0b284c"
+  },
+  "problems": [],
+  "provenance": {
+    "complex": {
+      "adjudicated_annotator": "Meiva",
+      "curator_additions": 12,
+      "policy": "curator evidence was included in the blind pool before annotation",
+      "preserved_answerability": 17
+    },
+    "core": {
+      "addendum_rows": 17,
+      "adjudicated_annotator": "Meiva",
+      "policy": "approved curator additions are supplementary evidence; they are not an independent annotator",
+      "pool_only_skipped": 2,
+      "preserved_answerability": 85
+    }
+  },
+  "root": ".",
+  "snapshot": "5eda7c8efc03f6fe1e892289093e04912854aa8addc28ead50cac700dc583e1c",
+  "snapshot_name": "pokerag-corpus-v2",
+  "sources": {
+    "complex_curator": {
+      "path": "artifacts/complex/pool/curator-additions.json",
+      "sha256": "631402becd29033500e3892669f3178f314b7d4e7105da8ee3da7af4bf752915"
+    },
+    "complex_qrels": {
+      "path": "artifacts/complex/qrels-adjudicated.jsonl",
+      "sha256": "a9079e7be8a2adb2b75c2fb118e3ae80ea3a81173ca78025227774ef0ac9f67b"
+    },
+    "complex_queries": {
+      "path": "../pokerag-annotator/data/complex-queries.csv",
+      "sha256": "091b88258e6a82b2b8ec56489c9c39db9255e7fd4dd36a93d618683e8a7a613c"
+    },
+    "core_qrels": {
+      "path": "artifacts/answers/qrels-merged.jsonl",
+      "sha256": "92779bbfd921d2b62dd7f119ad31cafa0ca68299cced63fa8885b7bfcf17f08f"
+    },
+    "core_queries": {
+      "path": "../pokerag-annotator/data/queries.csv",
+      "sha256": "a3d2e7647696c080c3243ab8a69b293c81079868d6542bd7b766978c8a42f04a"
+    },
+    "snapshot": {
+      "name": "pokerag-corpus-v2",
+      "path": "artifacts/corpus/pokerag-corpus-v2",
+      "snapshot_id": "5eda7c8efc03f6fe1e892289093e04912854aa8addc28ead50cac700dc583e1c"
+    },
+    "source_register": {
+      "path": "data/benchmark/source-register.csv",
+      "sha256": "641931230c5bc22ac68e9fb26d263a707a5ab300aa5e7e5a527b1a3d9fda6099"
+    }
+  },
+  "status": "locked"
+}

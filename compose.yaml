@@ -1,0 +1,74 @@
+name: pokerag
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - qdrant_storage:/qdrant/storage
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_started
+    gpus: all
+    user: "${POKERAG_UID:-1000}:${POKERAG_GID:-1000}"
+    environment:
+      HOME: /tmp
+      HF_HOME: /models/huggingface
+      POKERAG_QDRANT_URL: http://qdrant:6333
+      POKERAG_CONFIG: ${POKERAG_CONFIG:-configs/retrieval.qdrant.yaml}
+      POKERAG_VARIANT: ${POKERAG_VARIANT:-B4}
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    command:
+      - pokerag-api
+      - --config
+      - ${POKERAG_CONFIG:-configs/retrieval.qdrant.yaml}
+      - --variant
+      - ${POKERAG_VARIANT:-B4}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    ports:
+      - "127.0.0.1:${POKERAG_API_PORT:-8001}:8000"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data:ro
+      - ${HF_CACHE_DIR:-${HOME}/.cache/huggingface}:/models/huggingface
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 240s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${POKERAG_FRONTEND_PORT:-8090}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  qdrant_storage:

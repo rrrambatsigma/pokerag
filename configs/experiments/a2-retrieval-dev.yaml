@@ -1,0 +1,24 @@
+id: a2-retrieval-dev-v1
+title: A2 retrieval composition on development queries
+kind: retrieval
+stage: dev
+dataset:
+  name: dev
+  dataset: dev
+  split: dev
+  queries: data/benchmark/qrels/dev.jsonl
+  qrels: data/benchmark/qrels/dev.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: dense, variant: B3, protocol: a2_retrieval_v1, overrides: {strategy: heading, mode: dense, rerank: false, candidate_k: 20}}
+  - {id: bm25, variant: B3, protocol: a2_retrieval_v1, overrides: {strategy: heading, mode: bm25, rerank: false, candidate_k: 20}}
+  - {id: hybrid, variant: B3, protocol: a2_retrieval_v1, overrides: {strategy: heading, mode: hybrid, rerank: false, candidate_k: 20}}
+  - id: hybrid-rerank
+    variant: B3
+    protocol: a2_retrieval_v1
+    overrides: {strategy: heading, mode: hybrid, rerank: true, reranker_device: cpu, candidate_k: 20}
+seeds: [7]
+limit: 5
+trace: "off"
+notes: Source depth and fused candidate budget are 20; final evidence cut-offs are evaluated at 5 and 10.

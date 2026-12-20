@@ -62,3 +62,20 @@ Konsekuensi: chunk `hierarchical` berubah, sehingga vektor dan `index_version`
 koleksi itu harus dibangun ulang; `fixed` dan `heading` tidak tersentuh. Angka
 token/vektor di tabel atas sudah memperhitungkan versi baru.
 
+
+## Adendum (2026-11-24): B2-B6 pindah ke heading
+
+Keputusan awal memakai `fixed` untuk B2-B6. Audit dan uji anotasi menunjukkan
+dua masalah: chunk `fixed` punya `heading_path` kosong sehingga metadata filter
+tidak mungkin, dan 94,4% chunk mulai di tengah kalimat. Pool anotasi, serving,
+dan A2 sudah memakai `heading`; mempertahankan `fixed` di tangga membuat qrels,
+demo, dan eksperimen merujuk unit yang berbeda.
+
+Keputusan baru: **B2-B6 memakai `heading`**. `fixed` tetap tersedia untuk A1.
+Konsekuensinya:
+
+- Semua run B2-B6 harus dijalankan ulang; angka lama berbasis fixed tidak
+  sebanding dan tidak boleh dicampur.
+- `index_version` yang tercatat di manifest berubah ke koleksi heading.
+- Metadata filter tetap belum diimplementasikan; `heading_path` sekarang tersedia
+  kalau nanti diperlukan.

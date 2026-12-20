@@ -1,0 +1,25 @@
+id: a2-retrieval-v1
+title: A2 retrieval composition on the locked Core benchmark
+kind: retrieval
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  pool_qrels: data/benchmark/qrels/test-core-pool.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: dense, variant: B3, protocol: a2_retrieval_v1, overrides: {strategy: heading, mode: dense, rerank: false, candidate_k: 20}}
+  - {id: bm25, variant: B3, protocol: a2_retrieval_v1, overrides: {strategy: heading, mode: bm25, rerank: false, candidate_k: 20}}
+  - {id: hybrid, variant: B3, protocol: a2_retrieval_v1, overrides: {strategy: heading, mode: hybrid, rerank: false, candidate_k: 20}}
+  - id: hybrid-rerank
+    variant: B3
+    protocol: a2_retrieval_v1
+    overrides: {strategy: heading, mode: hybrid, rerank: true, candidate_k: 20}
+seeds: [7]
+trace: "off"
+notes: Source depth and fused candidate budget are 20; final evidence cut-offs are evaluated at 5 and 10.

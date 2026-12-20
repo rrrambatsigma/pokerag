@@ -1,0 +1,19 @@
+id: a5-tools-cumulative-dev-v1
+title: A5 bundled B5 versus B6 comparison, development only
+kind: tool
+stage: dev
+dataset:
+  name: tools-dev
+  dataset: tools
+  split: dev
+  queries: data/benchmark/tools/dev_tools.jsonl
+  qrels: data/benchmark/tools/dev_tools.jsonl
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: B5, variant: B5, protocol: a5_cumulative_dev_v1, overrides: {ladder: configs/ladder.cumulative.yaml}}
+  - {id: B6, variant: B6, protocol: a5_cumulative_dev_v1, overrides: {ladder: configs/ladder.cumulative.yaml}}
+seeds: [7]
+limit: 15
+trace: "on"
+notes: Bundled comparison, not isolated tool availability. B5 tool metrics not applicable.

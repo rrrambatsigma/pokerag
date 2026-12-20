@@ -1,0 +1,20 @@
+id: a4-peft-v1
+title: A4 B4 versus B5 adapter on the locked Core benchmark
+kind: generation
+stage: final
+dataset:
+  name: core
+  dataset: core
+  split: test_locked
+  queries: ../pokerag-annotator/data/queries.csv
+  qrels: data/benchmark/qrels/test-core.jsonl
+  lock: data/benchmark/qrels/test.lock.json
+fixed:
+  retrieval_config: configs/retrieval.qdrant.yaml
+conditions:
+  - {id: B4, variant: B4, protocol: ladder_generation_v1}
+  - id: B5
+    variant: B5
+    protocol: ladder_generation_v1
+seeds: [7, 17, 27]
+trace: "off"
