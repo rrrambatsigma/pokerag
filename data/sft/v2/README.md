@@ -55,4 +55,5 @@ Perintah ini memvalidasi task hash, mengganti target, dan menjalankan ulang gate
 - Gate mekanis tidak membuktikan faithfulness semantik; review manusia tetap
   diperlukan.
 - Status persetujuan dosen untuk data fakta turunan belum final.
-- Dataset ini belum dipakai untuk melatih adapter baru.
+- Versi reviewed digunakan untuk adapter final B5/B6 pada seed 7, 17, dan 27. Payload dan adapter disimpan lokal.
+- File JSONL tidak didistribusikan pada tree final sambil menunggu kejelasan izin distribusi. Manifest dan hasil validasi tetap tersedia.

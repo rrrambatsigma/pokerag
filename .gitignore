@@ -35,3 +35,7 @@ data/benchmark/qrels/test.authorization.json
 
 # Reviewed fact-derived SFT data stays local pending distribution clearance
 data/sft/v2-reviewed/
+
+# Fact-derived SFT payloads: local only pending distribution clearance
+/data/sft/*.jsonl
+/data/sft/v2/*.jsonl
